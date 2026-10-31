@@ -5,3 +5,5 @@ scipy
 requests
 plotly
 yfinance
+fpdf2
+matplotlib
