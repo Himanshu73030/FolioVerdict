@@ -86,6 +86,192 @@ def calculate_fund_metrics(nav: pd.Series, rf_rate: float = 0.068) -> dict[str, 
     return metrics
 
 
+def _clean_nav_series(nav: pd.Series | Mapping[str, pd.Series] | list | np.ndarray) -> pd.Series:
+    """Return a clean positive NAV series, sorted ascending by date or observation index."""
+    if nav is None:
+        return pd.Series(dtype=float)
+    series = pd.Series(nav)
+    if series.empty:
+        return pd.Series(dtype=float)
+    numeric = pd.to_numeric(series, errors="coerce").replace([np.inf, -np.inf], np.nan)
+    numeric = numeric.dropna()
+    return numeric.loc[numeric > 0].sort_index()
+
+
+def calculate_jensen_alpha_beta(
+    fund_nav: pd.Series,
+    benchmark_nav: pd.Series,
+    risk_free_rate: float = 0.068,
+) -> dict[str, float]:
+    """Estimate beta and Jensen's alpha using aligned monthly excess returns."""
+    fund = _clean_nav_series(fund_nav)
+    benchmark = _clean_nav_series(benchmark_nav)
+    if fund.empty or benchmark.empty:
+        return {"beta": np.nan, "jensens_alpha": np.nan}
+
+    aligned = pd.concat({"fund": fund, "benchmark": benchmark}, axis=1).dropna()
+    if aligned.empty or len(aligned) < 3:
+        return {"beta": np.nan, "jensens_alpha": np.nan}
+
+    monthly_fund = aligned["fund"].pct_change().dropna()
+    monthly_benchmark = aligned["benchmark"].pct_change().dropna()
+    monthly = pd.concat({"fund": monthly_fund, "benchmark": monthly_benchmark}, axis=1).dropna()
+    if monthly.empty or monthly["benchmark"].var(ddof=1) < 1e-12:
+        return {"beta": np.nan, "jensens_alpha": np.nan}
+
+    rf_monthly = (1 + float(risk_free_rate)) ** (1 / 12) - 1
+    excess_fund = monthly["fund"] - rf_monthly
+    excess_benchmark = monthly["benchmark"] - rf_monthly
+
+    beta = float(
+        np.cov(monthly["fund"], monthly["benchmark"], ddof=1)[0, 1]
+        / np.var(monthly["benchmark"], ddof=1)
+    )
+    alpha_monthly = float(np.mean(excess_fund - beta * excess_benchmark))
+    jensen_alpha = alpha_monthly * 12 * 100
+    return {"beta": beta, "jensens_alpha": jensen_alpha}
+
+
+def _rolling_36_month_annualized_returns(nav: pd.Series) -> pd.Series:
+    """Compute 3-year rolling annualized returns from a NAV series."""
+    clean = _clean_nav_series(nav).sort_index()
+    if clean.empty:
+        return pd.Series(dtype=float)
+
+    monthly = clean.resample("ME").last().dropna()
+    if len(monthly) >= 37:
+        window_size = 36
+        values = monthly
+        index_name = "month"
+    else:
+        window_size = min(36, len(clean) - 1)
+        values = clean
+        index_name = "date"
+
+    if len(values) <= window_size:
+        return pd.Series(dtype=float)
+
+    windows = []
+    dates = []
+    for end_index in range(window_size, len(values) + 1):
+        window = values.iloc[end_index - window_size : end_index]
+        if len(window) < window_size:
+            continue
+        start_nav = float(window.iloc[0])
+        end_nav = float(window.iloc[-1])
+        if start_nav <= 0 or end_nav <= 0:
+            continue
+        total_return = end_nav / start_nav - 1
+        years = 3.0 if index_name == "month" else max((window.index[-1] - window.index[0]).days / 365.25, 1e-3)
+        annualized = (1 + total_return) ** (1 / years) - 1
+        windows.append(annualized)
+        dates.append(window.index[-1])
+    return pd.Series(windows, index=dates, dtype=float)
+
+
+def calculate_rolling_beat_rate(
+    fund_nav: pd.Series,
+    peer_navs: Mapping[str, pd.Series],
+) -> dict[str, float | bool]:
+    """Percentage of 3-year rolling windows where the fund beats the peer median."""
+    fund = _rolling_36_month_annualized_returns(fund_nav)
+    if fund.empty:
+        return {"beat_rate_pct": np.nan, "high_consistency": False, "windows_compared": 0}
+
+    peer_windows = []
+    for competitor_nav in peer_navs.values():
+        windows = _rolling_36_month_annualized_returns(competitor_nav)
+        if not windows.empty and len(windows) == len(fund):
+            peer_windows.append(windows.to_numpy())
+    if not peer_windows:
+        return {"beat_rate_pct": np.nan, "high_consistency": False, "windows_compared": 0}
+
+    medians = np.median(np.vstack(peer_windows), axis=0)
+    comparisons = fund.to_numpy() > medians
+    beat_rate = float(np.mean(comparisons) * 100) if len(comparisons) else np.nan
+    return {
+        "beat_rate_pct": beat_rate,
+        "high_consistency": bool(np.isfinite(beat_rate) and beat_rate > 70.0),
+        "windows_compared": int(len(comparisons)),
+    }
+
+
+def calculate_capture_ratios(
+    fund_nav: pd.Series,
+    benchmark_nav: pd.Series,
+) -> dict[str, float]:
+    """Measure how much of the benchmark's upside/downside the fund captures."""
+    fund = _clean_nav_series(fund_nav).sort_index()
+    benchmark = _clean_nav_series(benchmark_nav).sort_index()
+    if fund.empty or benchmark.empty:
+        return {"upside_capture": np.nan, "downside_capture": np.nan}
+
+    monthly = pd.concat({"fund": fund, "benchmark": benchmark}, axis=1).dropna()
+    if monthly.empty:
+        return {"upside_capture": np.nan, "downside_capture": np.nan}
+
+    monthly = monthly.resample("ME").last().dropna()
+    monthly_returns = monthly.pct_change().dropna()
+    if monthly_returns.empty:
+        return {"upside_capture": np.nan, "downside_capture": np.nan}
+
+    positive = monthly_returns.loc[monthly_returns["benchmark"] > 0]
+    negative = monthly_returns.loc[monthly_returns["benchmark"] < 0]
+
+    def _capture_ratio(frame: pd.DataFrame) -> float:
+        if frame.empty:
+            return np.nan
+        fund_compound = float((1 + frame["fund"]).prod() - 1)
+        benchmark_compound = float((1 + frame["benchmark"]).prod() - 1)
+        if np.isclose(benchmark_compound, 0.0):
+            return np.nan
+        return fund_compound / benchmark_compound * 100
+
+    return {
+        "upside_capture": _capture_ratio(positive),
+        "downside_capture": _capture_ratio(negative),
+    }
+
+
+def calculate_ulcer_index(nav: pd.Series) -> float:
+    """Calculate the standard Ulcer Index from percentage drawdowns."""
+    clean = _clean_nav_series(nav).sort_index()
+    if clean.empty or len(clean) < 2:
+        return np.nan
+    drawdown = (clean / clean.cummax() - 1).clip(lower=0) * 100
+    return float(np.sqrt(np.mean(drawdown**2)))
+
+
+def calculate_drawdown_recovery(nav: pd.Series) -> dict[str, float | bool]:
+    """Return recovery days and whether the fund returned to the prior peak."""
+    clean = _clean_nav_series(nav).sort_index()
+    if clean.empty or len(clean) < 2:
+        return {"recovery_days": np.nan, "recovered": False, "ulcer_index": np.nan}
+
+    drawdown = clean / clean.cummax() - 1
+    trough_index = drawdown.idxmin()
+    peak_before_trough = float(clean.loc[:trough_index].cummax().iloc[-1])
+    if np.isclose(peak_before_trough, 0.0):
+        return {"recovery_days": np.nan, "recovered": False, "ulcer_index": calculate_ulcer_index(clean)}
+
+    future = clean.loc[trough_index:]
+    recovery_index = future.index[(future >= peak_before_trough).to_numpy()]
+    recovered = bool(len(recovery_index) > 0)
+    if not recovered:
+        return {"recovery_days": np.nan, "recovered": False, "ulcer_index": calculate_ulcer_index(clean)}
+
+    recovery_date = recovery_index[0]
+    recovery_days = float(len(pd.bdate_range(trough_index, recovery_date))) - 1
+    if not np.isfinite(recovery_days) or recovery_days < 0:
+        recovery_days = np.nan
+
+    return {
+        "recovery_days": recovery_days,
+        "recovered": True,
+        "ulcer_index": calculate_ulcer_index(clean),
+    }
+
+
 def normalize_weights(weights: Mapping[str, float]) -> dict[str, float]:
     """Normalize non-negative scoring weights; use equal weights if all are zero."""
     cleaned = {}

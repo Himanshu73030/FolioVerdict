@@ -13,9 +13,34 @@ import streamlit as st
 st.set_page_config(page_title="QuantStar Fund Ratings", page_icon="📈", layout="wide")
 
 from data_fetcher import fetch_scheme_history, get_default_peer_group, search_schemes
-from quant_engine import SCORE_COLUMNS, calculate_fund_metrics, normalize_weights, rate_funds
+from quant_engine import (
+    SCORE_COLUMNS,
+    calculate_capture_ratios,
+    calculate_drawdown_recovery,
+    calculate_fund_metrics,
+    calculate_jensen_alpha_beta,
+    calculate_rolling_beat_rate,
+    calculate_ulcer_index,
+    normalize_weights,
+    rate_funds,
+)
 from pdf_generator import generate_fund_tearsheet_pdf
 from simulators import calculate_post_tax_takehome, run_star_trap_backtest, simulate_sip
+from regulatory_intelligence import (
+    HISTORICAL_REGIMES,
+    MONTHLY_REGIMES,
+    apply_illiquidity_penalty,
+    calculate_portfolio_diversification_score,
+    classify_nifty_months,
+    common_stocks_breakdown,
+    compute_holdings_overlap,
+    compute_sebi_liquidity_scores,
+    default_holdings_for_peer_pool,
+    default_liquidity_metadata,
+    evaluate_funds_by_regime,
+    fetch_nifty_benchmark,
+    parse_uploaded_holdings_csv,
+)
 
 PRESETS = {
     "Conservative": {
@@ -78,6 +103,18 @@ def _initialize_session() -> None:
     st.session_state.setdefault("search_error", None)
     st.session_state.setdefault("search_query", "")
     st.session_state.setdefault("growth_initial_amount", 10_000)
+    st.session_state.setdefault("regulatory_apply_penalty", False)
+    st.session_state.setdefault("regulatory_penalty_threshold", 10.0)
+    st.session_state.setdefault("regulatory_penalty_max", 15.0)
+    st.session_state.setdefault("regulatory_holdings_upload", None)
+    if "regulatory_liquidity_metadata" not in st.session_state:
+        st.session_state["regulatory_liquidity_metadata"] = default_liquidity_metadata(
+            st.session_state["peer_pool"]
+        )
+    if "regulatory_holdings" not in st.session_state:
+        st.session_state["regulatory_holdings"] = default_holdings_for_peer_pool(
+            st.session_state["peer_pool"]
+        )
 
 
 def _inject_styles() -> None:
@@ -1055,7 +1092,477 @@ def _render_investor_simulators(peer_pool: list[dict[str, Any]], weights: dict[s
         _render_sip_simulator(peer_pool)
 
 
+def _sync_regulatory_peer_data(peer_pool: list[dict[str, Any]]) -> None:
+    defaults = default_liquidity_metadata(peer_pool)
+    current = st.session_state.get("regulatory_liquidity_metadata")
+    current = current.copy() if isinstance(current, pd.DataFrame) else pd.DataFrame()
+    if current.empty:
+        current = defaults
+    else:
+        if "scheme_code" not in current:
+            current["scheme_code"] = np.nan
+        existing_codes = set(pd.to_numeric(current["scheme_code"], errors="coerce").dropna().astype(int))
+        new_rows = defaults.loc[~defaults["scheme_code"].isin(existing_codes)]
+        current = pd.concat([current, new_rows], ignore_index=True)
+    st.session_state["regulatory_liquidity_metadata"] = current
+
+    default_holdings = default_holdings_for_peer_pool(peer_pool)
+    existing_holdings = st.session_state.get("regulatory_holdings")
+    existing_holdings = existing_holdings.copy() if isinstance(existing_holdings, pd.DataFrame) else pd.DataFrame()
+    if existing_holdings.empty:
+        existing_holdings = default_holdings
+    elif not default_holdings.empty:
+        existing_names = set(existing_holdings["fund_name"].astype(str))
+        add_names = set(default_holdings["fund_name"].astype(str)) - existing_names
+        existing_holdings = pd.concat(
+            [existing_holdings, default_holdings.loc[default_holdings["fund_name"].isin(add_names)]],
+            ignore_index=True,
+        )
+    st.session_state["regulatory_holdings"] = existing_holdings
+
+
+def _render_liquidity_monitor(peer_pool: list[dict[str, Any]], rated: pd.DataFrame) -> None:
+    st.markdown('<p class="section-kicker">SEBI/AMFI liquidity stress monitor</p>', unsafe_allow_html=True)
+    st.caption("Seed values are illustrative estimates for exploration, not official fund disclosures. Replace with each AMC's published stress-test data.")
+    control_columns = st.columns([1.5, 1, 1])
+    with control_columns[0]:
+        st.toggle(
+            "Apply SEBI Illiquidity Penalty to Global Star Ratings",
+            key="regulatory_apply_penalty",
+            help="When enabled, deduct up to the selected penalty from composite scores above the liquidation-day threshold.",
+        )
+    with control_columns[1]:
+        st.slider(
+            "Max Acceptable Days for 50% Liquidation",
+            min_value=1.0,
+            max_value=30.0,
+            step=0.5,
+            key="regulatory_penalty_threshold",
+        )
+    with control_columns[2]:
+        st.slider(
+            "SEBI Liquidity Safety Weight (max penalty points)",
+            min_value=0.0,
+            max_value=15.0,
+            step=1.0,
+            key="regulatory_penalty_max",
+        )
+
+    with st.expander("Edit liquidity stress-test metadata", expanded=False):
+        editor_frame = st.session_state["regulatory_liquidity_metadata"].copy()
+        edited = st.data_editor(
+            editor_frame,
+            key="regulatory_liquidity_editor",
+            num_rows="dynamic",
+            hide_index=True,
+            width="stretch",
+            column_config={
+                "scheme_code": st.column_config.NumberColumn("Scheme Code", disabled=True, format="%d"),
+                "fund_name": st.column_config.TextColumn("Fund Name"),
+                "aum_cr": st.column_config.NumberColumn("AUM (₹ Cr)", min_value=0.0, format="%.1f"),
+                "days_to_liquidate_25pct": st.column_config.NumberColumn("Days to Liquidate 25%", min_value=0.0, format="%.1f"),
+                "days_to_liquidate_50pct": st.column_config.NumberColumn("Days to Liquidate 50%", min_value=0.0, format="%.1f"),
+                "cash_and_equivalents_pct": st.column_config.NumberColumn("Cash / Equivalents (%)", min_value=0.0, max_value=100.0, format="%.1f"),
+                "small_mid_cap_exposure_pct": st.column_config.NumberColumn("Small / Mid Cap (%)", min_value=0.0, max_value=100.0, format="%.1f"),
+                "top_10_investor_concentration_pct": st.column_config.NumberColumn("Top-10 Investor Concentration (%)", min_value=0.0, max_value=100.0, format="%.1f"),
+            },
+        )
+    if not edited.equals(st.session_state["regulatory_liquidity_metadata"]):
+        st.session_state["regulatory_liquidity_metadata"] = edited.copy()
+
+    scored = compute_sebi_liquidity_scores(st.session_state["regulatory_liquidity_metadata"])
+    if scored.empty:
+        st.info("Add liquidity disclosure rows to view the stress monitor.")
+        return
+    scored = scored.dropna(subset=["days_to_liquidate_25pct", "days_to_liquidate_50pct"], how="all")
+    if scored.empty:
+        st.info("Enter liquidation-day estimates for at least one fund.")
+        return
+    if st.session_state["regulatory_apply_penalty"] and not rated.empty:
+        st.caption(f"Global ratings apply a liquidity deduction capped at {st.session_state['regulatory_penalty_max']:.0f} composite points.")
+        if "illiquidity_penalty" in rated:
+            st.dataframe(
+                rated[["scheme_name", "unadjusted_composite_score", "illiquidity_penalty", "composite_score", "star_display"]].rename(
+                    columns={"scheme_name": "Fund", "unadjusted_composite_score": "Base Score", "illiquidity_penalty": "Liquidity Deduction", "composite_score": "Adjusted Score", "star_display": "Rating"}
+                ),
+                hide_index=True,
+                width="stretch",
+            )
+
+    st.dataframe(
+        scored[["fund_name", "aum_cr", "days_to_liquidate_25pct", "days_to_liquidate_50pct", "liquidity_score", "stress_tier"]].rename(
+            columns={"fund_name": "Fund", "aum_cr": "AUM (₹ Cr)", "days_to_liquidate_25pct": "Days · 25%", "days_to_liquidate_50pct": "Days · 50%", "liquidity_score": "Liquidity Score", "stress_tier": "Stress Tier"}
+        ),
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Liquidity Score": st.column_config.ProgressColumn("Liquidity Score", min_value=0, max_value=100, format="%.1f"),
+            "AUM (₹ Cr)": st.column_config.NumberColumn(format="%.0f"),
+            "Days · 25%": st.column_config.NumberColumn(format="%.1f days"),
+            "Days · 50%": st.column_config.NumberColumn(format="%.1f days"),
+        },
+    )
+
+    bar = go.Figure()
+    bar.add_trace(go.Bar(y=scored["fund_name"], x=scored["days_to_liquidate_25pct"], name="25% Portfolio", orientation="h", marker_color="#22D3EE"))
+    bar.add_trace(go.Bar(y=scored["fund_name"], x=scored["days_to_liquidate_50pct"], name="50% Portfolio", orientation="h", marker_color="#F59E0B"))
+    bar.add_vline(x=float(st.session_state["regulatory_penalty_threshold"]), line_dash="dash", line_color="#F43F5E", annotation_text="Penalty threshold")
+    bar.update_layout(title="SEBI stress-test liquidation horizon", barmode="group", xaxis_title="Trading days to liquidate", height=390)
+    st.plotly_chart(apply_modern_plotly_theme(bar), width="stretch")
+
+    bubble = go.Figure(
+        go.Scatter(
+            x=scored["aum_cr"],
+            y=scored["days_to_liquidate_50pct"],
+            mode="markers+text",
+            text=scored["fund_name"].str.slice(0, 20),
+            textposition="top center",
+            marker={"size": 12 + pd.to_numeric(scored["small_mid_cap_exposure_pct"], errors="coerce").fillna(0) * 0.35, "color": scored["liquidity_score"], "colorscale": "Viridis", "cmin": 0, "cmax": 100, "showscale": True, "colorbar": {"title": "Score"}},
+            hovertemplate="%{text}<br>AUM ₹%{x:,.0f} Cr<br>50% liquidation %{y:.1f} days<extra></extra>",
+        )
+    )
+    bubble.update_layout(title="AUM size vs. liquidation tail", xaxis_title="AUM (₹ Crores)", yaxis_title="Days to liquidate 50%", height=390)
+    st.plotly_chart(apply_modern_plotly_theme(bubble), width="stretch")
+
+
+def _render_holdings_intelligence(peer_pool: list[dict[str, Any]]) -> None:
+    st.markdown('<p class="section-kicker">Portfolio holdings overlap & diversification</p>', unsafe_allow_html=True)
+    st.caption("Pre-seeded holdings are illustrative approximations, not current official disclosures. Upload AMC factsheet holdings for precise overlap estimates.")
+    with st.expander("Upload custom holdings CSV", expanded=False):
+        uploaded = st.file_uploader("CSV columns: fund_name, ticker, stock_name, sector, weight_pct", type=["csv"], key="regulatory_holdings_csv")
+        if uploaded is not None:
+            try:
+                uploaded_frame = parse_uploaded_holdings_csv(uploaded)
+                old = st.session_state["regulatory_holdings"]
+                replace_names = set(uploaded_frame["fund_name"].unique())
+                retained = old.loc[~old["fund_name"].isin(replace_names)] if not old.empty else old
+                st.session_state["regulatory_holdings"] = pd.concat([retained, uploaded_frame], ignore_index=True)
+                st.success(f"Loaded {len(uploaded_frame)} holding rows across {len(replace_names)} funds.")
+            except (ValueError, pd.errors.ParserError) as error:
+                st.error(str(error))
+
+    holdings = st.session_state["regulatory_holdings"].copy()
+    overlap = compute_holdings_overlap(holdings)
+    funds = list(overlap.index)
+    if len(funds) < 2:
+        st.info("At least two funds with holdings data are needed for overlap analysis.")
+        return
+    selected_funds = st.multiselect("Funds in your proposed basket", funds, default=funds[: min(3, len(funds))], key="regulatory_basket_funds")
+    if not selected_funds:
+        st.info("Select one or more funds to calculate basket diversification.")
+        return
+    selector_a, selector_b = st.columns(2)
+    with selector_a:
+        fund_a = st.selectbox("Fund A", funds, index=0, key="regulatory_fund_a")
+    with selector_b:
+        fund_b_options = [name for name in funds if name != fund_a]
+        fund_b = st.selectbox("Fund B", fund_b_options, index=0, key="regulatory_fund_b")
+
+    st.markdown("**Basket allocations (%)**")
+    allocation_cols = st.columns(min(4, len(selected_funds)))
+    allocations = {}
+    default_allocation = 100.0 / len(selected_funds)
+    for index, fund_name in enumerate(selected_funds):
+        with allocation_cols[index % len(allocation_cols)]:
+            allocations[fund_name] = st.number_input(
+                fund_name,
+                min_value=0.0,
+                max_value=100.0,
+                value=round(default_allocation, 1),
+                step=5.0,
+                key=f"regulatory_allocation_{fund_name}",
+            )
+    diversification = calculate_portfolio_diversification_score(selected_funds, allocations, holdings)
+    pairwise_overlap = float(overlap.loc[fund_a, fund_b])
+    breakdown = common_stocks_breakdown(holdings, fund_a, fund_b)
+    unique_counts = holdings.loc[holdings["fund_name"].isin(selected_funds) & (holdings["ticker"] != "CASH")].groupby("ticker")["fund_name"].nunique()
+    unique_stocks = int((unique_counts == 1).sum())
+    redundant_stocks = int((unique_counts > 1).sum())
+    top_overlap = breakdown.iloc[0] if not breakdown.empty else None
+    top_overlap_text = f"{top_overlap['stock_name']} · {top_overlap['weight_in_A (%)'] + top_overlap['weight_in_B (%)']:.1f}% combined" if top_overlap is not None else "No common holdings"
+
+    kpis = st.columns(4)
+    kpis[0].metric("Pairwise Overlap", f"{pairwise_overlap:.1f}%", f"{fund_a.split(' Fund')[0]} / {fund_b.split(' Fund')[0]}")
+    kpis[1].metric("Unique vs Redundant Stocks", f"{unique_stocks} unique", f"{redundant_stocks} shared tickers")
+    kpis[2].metric("Top Overlapping Stock", top_overlap_text)
+    kpis[3].metric("True Diversification Score", f"{diversification['diversification_score']:.1f} / 100", f"Effective constituents {diversification['effective_number_of_constituents']:.1f}")
+
+    heatmap = go.Figure(
+        go.Heatmap(
+            z=overlap.to_numpy(),
+            x=overlap.columns,
+            y=overlap.index,
+            text=np.round(overlap.to_numpy(), 1),
+            texttemplate="%{text:.1f}%",
+            zmin=0,
+            zmax=100,
+            colorscale=[[0, "#0B0F19"], [0.2, "#164E63"], [0.5, "#F59E0B"], [1, "#F43F5E"]],
+            colorbar={"title": "Overlap %"},
+            hovertemplate="%{y}<br>%{x}: %{z:.1f}% overlap<extra></extra>",
+        )
+    )
+    heatmap.update_layout(title="Pairwise holdings overlap matrix", height=450, xaxis={"tickangle": -35})
+    st.plotly_chart(apply_modern_plotly_theme(heatmap), width="stretch")
+
+    deep_dive, sectors_column = st.columns([1.2, 1])
+    with deep_dive:
+        if breakdown.empty:
+            st.info("No common stock holdings for this pair.")
+        else:
+            butterfly = go.Figure()
+            butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["weight_in_A (%)"], name=fund_a, orientation="h", marker_color="#22D3EE"))
+            butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["weight_in_B (%)"], name=fund_b, orientation="h", marker_color="#10B981"))
+            butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["overlapping_weight (%)"], name="Intersection", orientation="h", marker_color="#F59E0B", opacity=0.8))
+            butterfly.update_layout(title="Common stock weights", barmode="group", xaxis_title="Portfolio weight (%)", height=470)
+            st.plotly_chart(apply_modern_plotly_theme(butterfly), width="stretch")
+            st.dataframe(breakdown.head(10), hide_index=True, width="stretch")
+    with sectors_column:
+        sector_data = diversification["sector_exposure"]
+        if sector_data.empty:
+            st.info("Sector data is unavailable for this basket.")
+        else:
+            treemap = go.Figure(go.Treemap(labels=sector_data["sector"], parents=[""] * len(sector_data), values=sector_data["weight_pct"], marker={"colors": sector_data["weight_pct"], "colorscale": "Viridis", "line": {"color": "#0F172A", "width": 2}}, texttemplate="%{label}<br>%{value:.1f}%", hovertemplate="%{label}<br>%{value:.1f}% exposure<extra></extra>"))
+            treemap.update_layout(title="Combined sector concentration", height=400)
+            st.plotly_chart(apply_modern_plotly_theme(treemap), width="stretch")
+            st.dataframe(sector_data.rename(columns={"sector": "Sector", "weight_pct": "Basket Weight (%)"}), hide_index=True, width="stretch")
+
+
+def _render_regime_slicer(
+    peer_pool: list[dict[str, Any]],
+    rated: pd.DataFrame,
+    weights: dict[str, float],
+    rf_rate: float,
+) -> None:
+    st.markdown('<p class="section-kicker">Market regime rating slicer</p>', unsafe_allow_html=True)
+    regimes = [*HISTORICAL_REGIMES, *MONTHLY_REGIMES, "Custom Date Window"]
+    selected_regime = st.selectbox("Market regime", regimes, key="regulatory_market_regime")
+    if not peer_pool:
+        st.info("Add funds to the active peer pool to evaluate market regimes.")
+        return
+    histories: dict[int, pd.DataFrame] = {}
+    failures = []
+    for fund in peer_pool:
+        response = fetch_scheme_history(int(fund["scheme_code"]), 10)
+        if response["error"] or response["history"].empty:
+            failures.append(f"{fund['scheme_name']}: {response['error'] or 'No NAV history'}")
+        else:
+            histories[int(fund["scheme_code"])] = response["history"]
+    for failure in failures:
+        st.warning(failure)
+    if not histories:
+        st.warning("No fund NAV history is available for regime analysis.")
+        return
+    all_dates = pd.concat([history["date"] for history in histories.values()])
+    start_date = pd.Timestamp(all_dates.min()).normalize()
+    end_date = pd.Timestamp(all_dates.max()).normalize()
+    benchmark = fetch_nifty_benchmark(start_date.strftime("%Y-%m-%d"), (end_date + pd.Timedelta(days=1)).strftime("%Y-%m-%d"))
+    custom_start = custom_end = None
+    if selected_regime == "Custom Date Window":
+        custom_start, custom_end = st.date_input(
+            "Custom date range",
+            value=(max(start_date.date(), (end_date - pd.DateOffset(years=1)).date()), end_date.date()),
+            min_value=start_date.date(),
+            max_value=end_date.date(),
+            key="regulatory_custom_regime_dates",
+        )
+    regime_result = evaluate_funds_by_regime(
+        histories,
+        peer_pool,
+        weights,
+        selected_regime,
+        benchmark_df=benchmark,
+        custom_start=custom_start,
+        custom_end=custom_end,
+        rf_rate=rf_rate,
+    )
+    if regime_result.get("error"):
+        st.info(regime_result["error"])
+        return
+    st.caption(f"Benchmark source: {regime_result['benchmark_source']}. Regime stars are re-normalized only among funds with data in this slice.")
+    result = regime_result["results"]
+    full_ratings = rated.set_index("scheme_code")["star_display"].to_dict() if not rated.empty else {}
+    result = result.copy()
+    result["full_cycle_rating"] = result["scheme_code"].map(full_ratings).fillna("N/A")
+    full_numeric = rated.set_index("scheme_code")["star_rating"].to_dict() if not rated.empty else {}
+    result["full_cycle_stars"] = result["scheme_code"].map(full_numeric)
+    result["rating_delta"] = result["regime_star_rating"] - result["full_cycle_stars"]
+    display = result[["scheme_name", "full_cycle_rating", "regime_star_display", "rating_delta", "regime_annualized_return", "regime_max_drawdown", "upside_capture_ratio", "downside_capture_ratio"]].rename(
+        columns={
+            "scheme_name": "Fund Name",
+            "full_cycle_rating": "Full-Cycle Rating (★)",
+            "regime_star_display": "Regime Rating (★)",
+            "rating_delta": "Rating Delta (Δ)",
+            "regime_annualized_return": "Regime Return (%)",
+            "regime_max_drawdown": "Regime Max Drawdown (%)",
+            "upside_capture_ratio": "Upside Capture (%)",
+            "downside_capture_ratio": "Downside Capture (%)",
+        }
+    )
+    st.dataframe(
+        display,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Full-Cycle Rating (★)": st.column_config.TextColumn(width="medium"),
+            "Regime Rating (★)": st.column_config.TextColumn(width="medium"),
+            "Rating Delta (Δ)": st.column_config.NumberColumn(format="%+.0f ★"),
+            "Regime Return (%)": st.column_config.NumberColumn(format="%.2f %%"),
+            "Regime Max Drawdown (%)": st.column_config.NumberColumn(format="%.2f %%"),
+            "Upside Capture (%)": st.column_config.NumberColumn(format="%.1f %%"),
+            "Downside Capture (%)": st.column_config.NumberColumn(format="%.1f %%"),
+        },
+    )
+
+    capture = result.dropna(subset=["downside_capture_ratio", "upside_capture_ratio"])
+    if not capture.empty:
+        scatter = go.Figure()
+        x_min = min(0.0, float(capture["downside_capture_ratio"].min()) - 10)
+        y_max = max(120.0, float(capture["upside_capture_ratio"].max()) + 10)
+        scatter.add_shape(type="rect", x0=x_min, x1=100, y0=100, y1=y_max, fillcolor="rgba(16,185,129,.10)", line={"width": 0}, layer="below")
+        scatter.add_trace(go.Scatter(x=capture["downside_capture_ratio"], y=capture["upside_capture_ratio"], mode="markers+text", text=capture["scheme_name"].str.slice(0, 18), textposition="top center", marker={"size": 13, "color": capture["regime_star_rating"], "colorscale": "Viridis", "cmin": 1, "cmax": 5, "showscale": True}, hovertemplate="%{text}<br>Downside %{x:.1f}%<br>Upside %{y:.1f}%<extra></extra>"))
+        scatter.add_vline(x=100, line_dash="dash", line_color="#94A3B8")
+        scatter.add_hline(y=100, line_dash="dash", line_color="#94A3B8")
+        scatter.update_layout(title="Capture ratio quadrant · All-Weather Alpha shaded", xaxis_title="Downside Capture (%) · lower is better", yaxis_title="Upside Capture (%) · higher is better", height=450)
+        st.plotly_chart(apply_modern_plotly_theme(scatter), width="stretch")
+    else:
+        st.info("Benchmark capture ratios are unavailable for this date window.")
+
+    migration_values = {}
+    for bucket in MONTHLY_REGIMES:
+        bucket_result = evaluate_funds_by_regime(histories, peer_pool, weights, bucket, benchmark_df=benchmark, rf_rate=rf_rate)
+        bucket_frame = bucket_result.get("results", pd.DataFrame())
+        if not bucket_frame.empty:
+            migration_values[bucket] = bucket_frame.set_index("scheme_name")["regime_star_rating"]
+    if migration_values:
+        migration = pd.DataFrame(migration_values).reindex(result["scheme_name"].tolist())
+        migration.index = result["scheme_name"].tolist()
+        figure = go.Figure(go.Heatmap(z=migration.to_numpy(), x=migration.columns, y=migration.index, text=migration.to_numpy(), texttemplate="%{text:.0f}★", zmin=1, zmax=5, colorscale=[[0, "#1E293B"], [0.5, "#F59E0B"], [1, "#10B981"]], colorbar={"title": "Stars"}, hovertemplate="%{y}<br>%{x}: %{z:.0f} stars<extra></extra>"))
+        figure.update_layout(title="Regime star-rating migration", height=380)
+        st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch")
+
+
+def _render_regulatory_intelligence(
+    peer_pool: list[dict[str, Any]],
+    rated: pd.DataFrame,
+    weights: dict[str, float],
+    rf_rate: float,
+) -> None:
+    _sync_regulatory_peer_data(peer_pool)
+    view = st.segmented_control(
+        "Portfolio & regulatory view",
+        ["SEBI Liquidity Monitor", "Holdings Overlap", "Market Regimes"],
+        default="SEBI Liquidity Monitor",
+        key="regulatory_view",
+        width="stretch",
+    )
+    if view == "Holdings Overlap":
+        _render_holdings_intelligence(peer_pool)
+    elif view == "Market Regimes":
+        _render_regime_slicer(peer_pool, rated, weights, rf_rate)
+    else:
+        _render_liquidity_monitor(peer_pool, rated)
+
+
 @st.fragment
+def _enhance_with_advanced_metrics(
+    rated: pd.DataFrame,
+    histories: dict[int, pd.DataFrame],
+    peer_pool: list[dict[str, Any]],
+    rf_rate: float,
+    benchmark_source: str,
+) -> pd.DataFrame:
+    """Attach benchmark-relative diagnostics without mutating the main score engine."""
+    if rated.empty:
+        return rated
+
+    peer_by_code = {int(fund["scheme_code"]): fund for fund in peer_pool}
+    enriched = rated.copy()
+    for column in [
+        "beta",
+        "jensens_alpha",
+        "rolling_beat_rate",
+        "high_consistency",
+        "upside_capture",
+        "downside_capture",
+        "recovery_days",
+        "ulcer_index",
+    ]:
+        enriched[column] = np.nan
+    enriched["high_consistency"] = False
+
+    benchmark_df = pd.DataFrame(columns=["date", "close"])
+    if benchmark_source == "Nifty 50 (^NSEI)" and histories:
+        benchmark_start = min(pd.to_datetime(history["date"]).min() for history in histories.values() if not history.empty)
+        benchmark_end = max(pd.to_datetime(history["date"]).max() for history in histories.values() if not history.empty)
+        benchmark_df = fetch_nifty_benchmark(
+            benchmark_start.strftime("%Y-%m-%d"),
+            (benchmark_end + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
+        )
+
+    for _, row in enriched.iterrows():
+        code = int(row["scheme_code"])
+        history = histories.get(code, pd.DataFrame())
+        if history.empty:
+            continue
+        fund_nav = history.set_index("date")["nav"].sort_index()
+        if fund_nav.empty:
+            continue
+        if code in peer_by_code:
+            fund_category = str(peer_by_code[code].get("scheme_category") or row.get("scheme_category") or "").strip()
+        else:
+            fund_category = str(row.get("scheme_category") or "").strip()
+
+        category_peers: dict[str, pd.Series] = {}
+        for peer in peer_pool:
+            peer_code = int(peer["scheme_code"])
+            if peer_code == code:
+                continue
+            peer_history = histories.get(peer_code)
+            if peer_history is None or peer_history.empty:
+                continue
+            peer_category = str(peer.get("scheme_category") or "").strip()
+            if fund_category and peer_category and peer_category != fund_category:
+                continue
+            category_peers[str(peer.get("scheme_name", peer_code))] = peer_history.set_index("date")["nav"].sort_index()
+
+        benchmark_nav = pd.Series(dtype=float)
+        if benchmark_source == "Category peer median" and category_peers:
+            peer_returns = pd.concat(
+                [series.pct_change().rename(name) for name, series in category_peers.items()],
+                axis=1,
+            ).median(axis=1).dropna()
+            if not peer_returns.empty:
+                benchmark_nav = (1 + peer_returns).cumprod() * 100
+        elif not benchmark_df.empty:
+            benchmark_nav = benchmark_df.set_index("date")["close"].sort_index()
+
+        if not benchmark_nav.empty:
+            benchmark_series = fund_nav.reindex(benchmark_nav.index).dropna()
+            if len(benchmark_series) >= 2:
+                aligned_benchmark = benchmark_nav.reindex(benchmark_series.index).dropna()
+                if not aligned_benchmark.empty:
+                    jensen = calculate_jensen_alpha_beta(
+                        benchmark_series,
+                        aligned_benchmark,
+                        risk_free_rate=float(rf_rate),
+                    )
+                    enriched.at[row.name, "beta"] = jensen.get("beta")
+                    enriched.at[row.name, "jensens_alpha"] = jensen.get("jensens_alpha")
+                    capture = calculate_capture_ratios(benchmark_series, aligned_benchmark)
+                    enriched.at[row.name, "upside_capture"] = capture.get("upside_capture")
+                    enriched.at[row.name, "downside_capture"] = capture.get("downside_capture")
+
+                drawdown = calculate_drawdown_recovery(fund_nav)
+                enriched.at[row.name, "recovery_days"] = drawdown.get("recovery_days")
+                enriched.at[row.name, "ulcer_index"] = drawdown.get("ulcer_index")
+
+        rolling = calculate_rolling_beat_rate(fund_nav, category_peers)
+        enriched.at[row.name, "rolling_beat_rate"] = rolling.get("beat_rate_pct")
+        enriched.at[row.name, "high_consistency"] = rolling.get("high_consistency", False)
+
+    return enriched
+
+
 def _dashboard_fragment() -> None:
     with st.sidebar:
         st.markdown('<p class="section-kicker">Portfolio lens</p>', unsafe_allow_html=True)
@@ -1114,6 +1621,13 @@ def _dashboard_fragment() -> None:
         metrics_frame, histories, warnings = pd.DataFrame(), {}, []
 
     rated = rate_funds(metrics_frame, _current_weights())
+    rated = apply_illiquidity_penalty(
+        rated,
+        st.session_state["regulatory_liquidity_metadata"],
+        enabled=bool(st.session_state["regulatory_apply_penalty"]),
+        threshold_days=float(st.session_state["regulatory_penalty_threshold"]),
+        max_penalty=float(st.session_state["regulatory_penalty_max"]),
+    )
     feed_state = "LIVE" if histories and not warnings else "PARTIAL" if histories else "UNAVAILABLE"
     st.session_state["feed_state"] = feed_state
 
@@ -1152,12 +1666,13 @@ def _dashboard_fragment() -> None:
     for warning in warnings:
         st.warning(warning)
 
-    ratings_tab, pool_tab, analytics_tab, simulator_tab = st.tabs(
+    ratings_tab, pool_tab, analytics_tab, simulator_tab, regulatory_tab = st.tabs(
         [
             "Live Ratings Leaderboard",
             "Manage Peer Pool & Search",
             "Visual Analytics",
             "Investor Simulators",
+            "Portfolio & Regulatory Intelligence",
         ]
     )
     with ratings_tab:
@@ -1171,10 +1686,62 @@ def _dashboard_fragment() -> None:
             if rated.empty:
                 st.info("No fund has enough history for a rating; available NAV histories are shown below.")
             else:
+                benchmark_source = st.selectbox(
+                    "Benchmark",
+                    options=["Nifty 50 (^NSEI)", "Category peer median"],
+                    key="advanced_benchmark",
+                    help="Choose the reference series for alpha, beta, and capture metrics. Peer median uses same-category funds in the active pool.",
+                )
+                analytics_rated = _enhance_with_advanced_metrics(
+                    rated,
+                    histories,
+                    peer_pool,
+                    float(st.session_state["risk_free_rate"]) / 100,
+                    benchmark_source,
+                )
                 st.markdown('<p class="section-kicker">Relative positioning</p>', unsafe_allow_html=True)
                 _render_efficiency_frontier(rated)
                 st.markdown('<p class="section-kicker">Factor comparison</p>', unsafe_allow_html=True)
                 _render_radar_chart(rated)
+                st.markdown('<p class="section-kicker">Advanced benchmark metrics</p>', unsafe_allow_html=True)
+                advanced = analytics_rated[[
+                    "scheme_name",
+                    "scheme_category",
+                    "beta",
+                    "jensens_alpha",
+                    "rolling_beat_rate",
+                    "high_consistency",
+                    "upside_capture",
+                    "downside_capture",
+                    "recovery_days",
+                    "ulcer_index",
+                ]].copy()
+                advanced = advanced.rename(columns={
+                    "scheme_name": "Fund",
+                    "scheme_category": "Category",
+                    "beta": "Beta",
+                    "jensens_alpha": "Jensen's Alpha (%)",
+                    "rolling_beat_rate": "3Y Beat Rate (%)",
+                    "high_consistency": "High-Consistency",
+                    "upside_capture": "Upside Capture (%)",
+                    "downside_capture": "Downside Capture (%)",
+                    "recovery_days": "Recovery Days",
+                    "ulcer_index": "Ulcer Index",
+                })
+                st.dataframe(
+                    advanced,
+                    width="stretch",
+                    hide_index=True,
+                    column_config={
+                        "Jensen's Alpha (%)": st.column_config.NumberColumn(format="%.2f %%"),
+                        "3Y Beat Rate (%)": st.column_config.NumberColumn(format="%.1f %%"),
+                        "Upside Capture (%)": st.column_config.NumberColumn(format="%.1f %%"),
+                        "Downside Capture (%)": st.column_config.NumberColumn(format="%.1f %%"),
+                        "Recovery Days": st.column_config.NumberColumn(format="%.0f"),
+                        "Ulcer Index": st.column_config.NumberColumn(format="%.2f"),
+                        "High-Consistency": st.column_config.CheckboxColumn(),
+                    },
+                )
             st.markdown('<p class="section-kicker">Investment simulator</p>', unsafe_allow_html=True)
             _render_growth_chart(peer_pool, histories)
             st.markdown('<p class="section-kicker">Risk horizon</p>', unsafe_allow_html=True)
@@ -1182,6 +1749,13 @@ def _dashboard_fragment() -> None:
     with simulator_tab:
         _render_investor_simulators(
             peer_pool,
+            _current_weights(),
+            float(st.session_state["risk_free_rate"]) / 100,
+        )
+    with regulatory_tab:
+        _render_regulatory_intelligence(
+            peer_pool,
+            rated,
             _current_weights(),
             float(st.session_state["risk_free_rate"]) / 100,
         )
