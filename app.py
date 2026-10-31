@@ -14,6 +14,7 @@ st.set_page_config(page_title="QuantStar Fund Ratings", page_icon="📈", layout
 
 from data_fetcher import fetch_scheme_history, get_default_peer_group, search_schemes
 from quant_engine import SCORE_COLUMNS, calculate_fund_metrics, normalize_weights, rate_funds
+from simulators import calculate_post_tax_takehome, run_star_trap_backtest, simulate_sip
 
 PRESETS = {
     "Conservative": {
@@ -168,7 +169,7 @@ def apply_modern_plotly_theme(figure: go.Figure) -> go.Figure:
     figure.update_xaxes(**axis_style)
     figure.update_yaxes(**axis_style)
     for trace in figure.data:
-        if "lines" in (trace.mode or ""):
+        if "lines" in (getattr(trace, "mode", "") or ""):
             line_style = trace.line.to_plotly_json()
             line_style.update({"shape": "spline", "width": 2.5})
             trace.update(line=line_style)
@@ -650,6 +651,360 @@ def _render_weight_allocation(weights: dict[str, float]) -> None:
     ))
 
 
+def _format_lakh(value: float) -> str:
+    return f"₹{value / 100_000:,.2f} L"
+
+
+def _format_xirr(value: float) -> str:
+    return "N/A" if not np.isfinite(value) else f"{value * 100:.2f}%"
+
+
+def _load_simulator_history(scheme_code: int, years: int) -> tuple[pd.DataFrame, str | None]:
+    result = fetch_scheme_history(scheme_code, years)
+    return result["history"], result["error"]
+
+
+def _sip_summary_card(title: str, main: str, detail: str, accent: str, badge: str = "") -> str:
+    return f"""
+    <div class="glass-card summary-card">
+      <div class="summary-heading">{html.escape(title)}</div>
+      <div class="summary-main" style="color:{accent}">{html.escape(main)}</div>
+      <div class="summary-detail">{html.escape(detail)}</div>
+      {f'<div class="ter-badge">{html.escape(badge)}</div>' if badge else ''}
+    </div>
+    """
+
+
+def _render_sip_wealth_chart(
+    trajectories: list[tuple[str, pd.DataFrame]],
+) -> None:
+    figure = go.Figure()
+    palette = ["#10B981", "#22D3EE"]
+    first_trajectory = next((frame for _, frame in trajectories if not frame.empty), None)
+    if first_trajectory is not None:
+        figure.add_trace(
+            go.Scatter(
+                x=first_trajectory["date"],
+                y=first_trajectory["total_invested"],
+                name="Cumulative invested capital",
+                mode="lines",
+                line={"color": "#94A3B8", "width": 2, "dash": "dash"},
+                hovertemplate="%{x|%d %b %Y}<br>Invested ₹%{y:,.0f}<extra></extra>",
+            )
+        )
+    for index, (name, trajectory) in enumerate(trajectories):
+        if trajectory.empty:
+            continue
+        color = palette[index % len(palette)]
+        figure.add_trace(
+            go.Scatter(
+                x=trajectory["date"],
+                y=trajectory["market_value"],
+                name=f"{name} · gross value",
+                mode="lines",
+                line={"color": color, "width": 2.8, "shape": "spline"},
+                fill="tozeroy",
+                fillcolor="rgba(16,185,129,.10)" if index == 0 else "rgba(34,211,238,.08)",
+                hovertemplate="%{x|%d %b %Y}<br>Portfolio ₹%{y:,.0f}<extra>%{fullData.name}</extra>",
+            )
+        )
+    figure.update_layout(title="SIP wealth compounding", xaxis_title="Date", yaxis_title="Portfolio value (₹)", height=420)
+    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch")
+
+
+def _render_post_tax_waterfall(post_tax: dict[str, Any]) -> None:
+    figure = go.Figure(
+        go.Waterfall(
+            measure=["absolute", "relative", "relative", "relative", "relative", "total"],
+            x=[
+                "Gross corpus",
+                "Exit load",
+                "STCG tax · 20%",
+                "LTCG tax · 12.5%",
+                "4% cess",
+                "Net take-home",
+            ],
+            y=[
+                post_tax["gross_corpus"],
+                -post_tax["total_exit_load"],
+                -post_tax["stcg_tax"],
+                -post_tax["ltcg_tax"],
+                -post_tax["cess"],
+                post_tax["net_take_home_corpus"],
+            ],
+            connector={"line": {"color": "rgba(156,163,175,.35)"}},
+            increasing={"marker": {"color": "#10B981"}},
+            decreasing={"marker": {"color": "#F43F5E"}},
+            totals={"marker": {"color": "#22D3EE"}},
+            hovertemplate="%{x}<br>₹%{y:,.0f}<extra></extra>",
+        )
+    )
+    figure.update_layout(title="Post-tax take-home waterfall", yaxis_title="Amount (₹)", height=400)
+    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch")
+
+
+@st.fragment
+def _render_sip_simulator(peer_pool: list[dict[str, Any]]) -> None:
+    st.markdown('<p class="section-kicker">SIP · step-up · redemption friction</p>', unsafe_allow_html=True)
+    if not peer_pool:
+        st.info("Add a fund to the peer pool before running the SIP simulator.")
+        return
+
+    code_to_fund = {int(fund["scheme_code"]): fund for fund in peer_pool}
+    codes = list(code_to_fund)
+    if st.session_state.get("sip_scheme_code") not in codes:
+        st.session_state.pop("sip_scheme_code", None)
+    first, second, third, fourth, fifth, sixth = st.columns(6)
+    with first:
+        scheme_code = st.selectbox(
+            "Primary fund",
+            options=codes,
+            format_func=lambda code: code_to_fund[code]["scheme_name"],
+            key="sip_scheme_code",
+        )
+    with second:
+        monthly_sip = st.number_input(
+            "Monthly SIP (₹)", 1_000, 100_000, 15_000, step=1_000, key="sip_monthly_amount"
+        )
+    with third:
+        step_up = st.slider("Annual step-up", 0, 25, 10, key="sip_step_up")
+    with fourth:
+        horizon = st.selectbox("Horizon", [3, 5, 7, 10], index=1, format_func=lambda value: f"{value} years", key="sip_horizon")
+    with fifth:
+        exit_load_pct = st.slider("Exit load (%)", 0.0, 2.0, 1.0, 0.1, key="sip_exit_load")
+    with sixth:
+        compare = st.toggle("Compare a second fund", key="sip_compare_toggle")
+
+    selected_codes = [int(scheme_code)]
+    if compare and len(codes) > 1:
+        comparison_codes = [code for code in codes if code != int(scheme_code)]
+        with st.container():
+            second_code = st.selectbox(
+                "Comparison fund",
+                comparison_codes,
+                format_func=lambda code: code_to_fund[code]["scheme_name"],
+                key="sip_comparison_scheme_code",
+            )
+        selected_codes.append(int(second_code))
+
+    simulation_runs = []
+    for code in selected_codes:
+        fund = code_to_fund[code]
+        history, error = _load_simulator_history(code, int(horizon))
+        if error or history.empty:
+            st.warning(f"{fund['scheme_name']}: {error or 'No usable NAV history for this horizon.'}")
+            continue
+        lots, trajectory, summary = simulate_sip(
+            history,
+            monthly_sip=float(monthly_sip),
+            step_up_pct=float(step_up),
+            sip_day=5,
+            years=int(horizon),
+        )
+        post_tax = calculate_post_tax_takehome(
+            lots,
+            valuation_date=summary["valuation_date"],
+            final_nav=summary["final_nav"],
+            expense_ratio=float(fund.get("expense_ratio", 0.0)),
+            exit_load_pct=float(exit_load_pct),
+            exit_load_days=365,
+            gross_corpus=summary["gross_corpus"],
+            portfolio_trajectory=trajectory,
+        )
+        simulation_runs.append((fund, lots, trajectory, summary, post_tax))
+
+    if not simulation_runs:
+        st.info("No simulation could be calculated for the selected fund and horizon.")
+        return
+
+    primary_fund, lots, trajectory, summary, post_tax = simulation_runs[0]
+    units_text = f"{summary['total_units']:,.3f} units"
+    friction = post_tax["total_exit_load"] + post_tax["total_tax_payable"]
+    summary_columns = st.columns(4)
+    cards = [
+        _sip_summary_card("Total invested principal", _format_lakh(summary["total_invested"]), units_text, "#F9FAFB"),
+        _sip_summary_card("Pre-tax corpus", _format_lakh(summary["gross_corpus"]), f"{_format_xirr(summary['pre_tax_xirr'])} pre-tax XIRR", "#34D399"),
+        _sip_summary_card("Total friction drag", _format_lakh(friction), f"Exit load + tax incl. ₹{post_tax['cess']:,.0f} cess", "#FDA4AF", f"Est. TER drag ₹{post_tax['estimated_ter_drag']:,.0f}"),
+        _sip_summary_card("Net take-home", _format_lakh(post_tax["net_take_home_corpus"]), f"{_format_xirr(post_tax['post_tax_xirr'])} post-tax XIRR", "#34D399"),
+    ]
+    for column, card in zip(summary_columns, cards):
+        with column:
+            st.markdown(card, unsafe_allow_html=True)
+
+    if len(simulation_runs) > 1:
+        second_fund, _, _, second_summary, second_post = simulation_runs[1]
+        st.caption(
+            f"Comparison · {second_fund['scheme_name']}: gross {_format_lakh(second_summary['gross_corpus'])}, "
+            f"net {_format_lakh(second_post['net_take_home_corpus'])}, post-tax XIRR {_format_xirr(second_post['post_tax_xirr'])}."
+        )
+
+    chart_column, waterfall_column = st.columns([1.25, 1])
+    with chart_column:
+        _render_sip_wealth_chart(
+            [(fund["scheme_name"], run_trajectory) for fund, _, run_trajectory, _, _ in simulation_runs]
+        )
+    with waterfall_column:
+        _render_post_tax_waterfall(post_tax)
+
+    with st.expander("FIFO installment ledger", expanded=False):
+        ledger = post_tax["ledger"].copy()
+        ledger["holding_class"] = ledger["gain_type"]
+        ledger_display = ledger[
+            ["target_date", "purchase_date", "purchase_nav", "invested_amount", "units_allotted", "holding_days", "holding_class", "exit_load", "capital_gain", "estimated_lot_tax"]
+        ].rename(
+            columns={
+                "target_date": "Target SIP Date",
+                "purchase_date": "NAV Purchase Date",
+                "purchase_nav": "Purchase NAV",
+                "invested_amount": "Invested (₹)",
+                "units_allotted": "Units",
+                "holding_days": "Holding Days",
+                "holding_class": "Tax Class",
+                "exit_load": "Exit Load (₹)",
+                "capital_gain": "Capital Gain (₹)",
+                "estimated_lot_tax": "Allocated Tax + Cess (₹)",
+            }
+        )
+        st.dataframe(
+            ledger_display,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Target SIP Date": st.column_config.DateColumn(format="DD MMM YYYY"),
+                "NAV Purchase Date": st.column_config.DateColumn(format="DD MMM YYYY"),
+                "Purchase NAV": st.column_config.NumberColumn(format="%.4f"),
+                "Invested (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                "Units": st.column_config.NumberColumn(format="%.5f"),
+                "Tax Class": st.column_config.TextColumn("Tax Class", width="small"),
+                "Exit Load (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                "Capital Gain (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+                "Allocated Tax + Cess (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+            },
+        )
+
+
+@st.fragment
+def _render_star_trap_backtester(
+    peer_pool: list[dict[str, Any]], weights: dict[str, float], rf_rate: float
+) -> None:
+    st.markdown('<p class="section-kicker">Three-year historical time split · no look-ahead</p>', unsafe_allow_html=True)
+    if not peer_pool:
+        st.info("Add funds to the active peer pool to run the historical backtest.")
+        return
+    histories: dict[int, pd.DataFrame] = {}
+    load_errors = []
+    for fund in peer_pool:
+        history, error = _load_simulator_history(int(fund["scheme_code"]), 10)
+        if error or history.empty:
+            load_errors.append(f"{fund['scheme_name']}: {error or 'No NAV history.'}")
+        else:
+            histories[int(fund["scheme_code"])] = history
+    result = run_star_trap_backtest(histories, peer_pool, weights, rf_rate=rf_rate)
+    for message in load_errors:
+        st.warning(message)
+    if result["excluded"]:
+        st.info("Excluded for less than six years of usable history: " + ", ".join(result["excluded"]))
+    results = result["results"]
+    if results.empty:
+        st.warning("At least six years of NAV history is required for a valid split backtest.")
+        return
+
+    summary = result["summary"]
+    rho = summary["spearman_rho"]
+    hit_rate = summary["five_star_hit_rate"]
+    metric_columns = st.columns(3)
+    metric_columns[0].metric("Rating predictiveness · Spearman ρ", "N/A" if not np.isfinite(rho) else f"{rho:.3f}")
+    metric_columns[1].metric("5★ hit rate", "N/A" if not np.isfinite(hit_rate) else f"{hit_rate:.1f}%", "Beat peer median forward CAGR")
+    metric_columns[2].metric("Star Trap alerts", str(summary["star_trap_count"]), f"Split date {result['split_date']:%d %b %Y}")
+
+    display = results.copy()
+    display["Past Rating"] = display["past_stars"].map(lambda value: "★" * int(value) + "☆" * (5 - int(value)))
+    display["Current Rating"] = display["current_stars"].map(lambda value: "★" * int(value) + "☆" * (5 - int(value)))
+    display["Rating Shift"] = display["rating_shift"].map(lambda value: f"{value:+d}★")
+    display = display[
+        ["scheme_name", "Past Rating", "Current Rating", "Rating Shift", "forward_3y_cagr", "forward_max_drawdown", "status"]
+    ].rename(
+        columns={
+            "scheme_name": "Fund Name",
+            "forward_3y_cagr": "Forward 3Y CAGR (%)",
+            "forward_max_drawdown": "Forward Max Drawdown (%)",
+            "status": "Status Badge",
+        }
+    )
+    st.dataframe(
+        display,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Past Rating": st.column_config.TextColumn("Rating 3Y Ago (In-Sample)", width="medium"),
+            "Current Rating": st.column_config.TextColumn("Current Rating (Out-of-Sample)", width="medium"),
+            "Rating Shift": st.column_config.TextColumn("Rating Shift (Δ Stars)", width="small"),
+            "Forward 3Y CAGR (%)": st.column_config.NumberColumn(format="%.2f %%"),
+            "Forward Max Drawdown (%)": st.column_config.NumberColumn(format="%.2f %%"),
+            "Status Badge": st.column_config.TextColumn(width="large"),
+        },
+    )
+
+    score_max = max(100.0, float(results["past_composite_score"].max()))
+    score_min = min(0.0, float(results["past_composite_score"].min()))
+    forward_min = float(results["forward_3y_cagr"].min())
+    median_forward = float(summary["median_forward_cagr"])
+    forward_max = float(results["forward_3y_cagr"].max())
+    score_fig = go.Figure()
+    score_fig.add_shape(
+        type="rect", x0=65, x1=score_max, y0=forward_min, y1=median_forward,
+        fillcolor="rgba(244,63,94,.10)", line={"width": 0}, layer="below",
+    )
+    status_colors = {
+        "⚠️ Star Trap": "#F43F5E",
+        "✅ Consistent Compounder": "#10B981",
+        "🚀 Rising Star": "#22D3EE",
+        "➖ Neutral": "#9CA3AF",
+    }
+    for status, group in results.groupby("status"):
+        score_fig.add_trace(
+            go.Scatter(
+                x=group["past_composite_score"],
+                y=group["forward_3y_cagr"],
+                mode="markers+text",
+                text=group["scheme_name"].str.slice(0, 16),
+                textposition="top center",
+                name=status,
+                marker={"size": 13, "color": status_colors.get(status, "#9CA3AF"), "line": {"color": "rgba(255,255,255,.7)", "width": 1}},
+                hovertemplate="%{text}<br>Past score %{x:.1f}<br>Forward CAGR %{y:.2f}%<extra>%{fullData.name}</extra>",
+            )
+        )
+    score_fig.add_vline(x=65, line_dash="dash", line_color="rgba(156,163,175,.55)")
+    score_fig.add_hline(y=median_forward, line_dash="dash", line_color="rgba(156,163,175,.55)")
+    score_fig.update_layout(
+        title="In-sample score vs. forward CAGR · Star Trap Zone shaded",
+        xaxis={"title": "Composite score 3Y ago", "range": [score_min, score_max + 5]},
+        yaxis={"title": "Actual subsequent 3Y CAGR (%)", "range": [min(forward_min - 2, median_forward - 2), max(forward_max + 2, median_forward + 2)]},
+        height=480,
+    )
+    st.plotly_chart(apply_modern_plotly_theme(score_fig), width="stretch")
+
+    migration = go.Figure()
+    migration.add_trace(go.Bar(x=results["scheme_name"], y=results["in_sample_cagr"], name="In-sample 3Y CAGR", marker_color="#818CF8"))
+    migration.add_trace(go.Bar(x=results["scheme_name"], y=results["forward_3y_cagr"], name="Forward 3Y CAGR", marker_color="#10B981"))
+    migration.update_layout(title="Three-year return migration", barmode="group", xaxis_title="Fund", yaxis_title="CAGR (%)", height=450)
+    st.plotly_chart(apply_modern_plotly_theme(migration), width="stretch")
+
+
+def _render_investor_simulators(peer_pool: list[dict[str, Any]], weights: dict[str, float], rf_rate: float) -> None:
+    selected_view = st.segmented_control(
+        "Simulator view",
+        ["SIP & post-tax take-home", "Historical Star Trap backtest"],
+        default="SIP & post-tax take-home",
+        key="investor_simulator_view",
+        width="stretch",
+    )
+    if selected_view == "Historical Star Trap backtest":
+        _render_star_trap_backtester(peer_pool, weights, rf_rate)
+    else:
+        _render_sip_simulator(peer_pool)
+
+
 @st.fragment
 def _dashboard_fragment() -> None:
     with st.sidebar:
@@ -747,8 +1102,13 @@ def _dashboard_fragment() -> None:
     for warning in warnings:
         st.warning(warning)
 
-    ratings_tab, pool_tab, analytics_tab = st.tabs(
-        ["Live Ratings Leaderboard", "Manage Peer Pool & Search", "Visual Analytics"]
+    ratings_tab, pool_tab, analytics_tab, simulator_tab = st.tabs(
+        [
+            "Live Ratings Leaderboard",
+            "Manage Peer Pool & Search",
+            "Visual Analytics",
+            "Investor Simulators",
+        ]
     )
     with ratings_tab:
         _render_leaderboard(rated)
@@ -769,6 +1129,12 @@ def _dashboard_fragment() -> None:
             _render_growth_chart(peer_pool, histories)
             st.markdown('<p class="section-kicker">Risk horizon</p>', unsafe_allow_html=True)
             _render_drawdown_chart(peer_pool, histories)
+    with simulator_tab:
+        _render_investor_simulators(
+            peer_pool,
+            _current_weights(),
+            float(st.session_state["risk_free_rate"]) / 100,
+        )
 
 
 def main() -> None:
