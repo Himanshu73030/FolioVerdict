@@ -14,6 +14,7 @@ st.set_page_config(page_title="QuantStar Fund Ratings", page_icon="📈", layout
 
 from data_fetcher import fetch_scheme_history, get_default_peer_group, search_schemes
 from quant_engine import SCORE_COLUMNS, calculate_fund_metrics, normalize_weights, rate_funds
+from pdf_generator import generate_fund_tearsheet_pdf
 from simulators import calculate_post_tax_takehome, run_star_trap_backtest, simulate_sip
 
 PRESETS = {
@@ -250,6 +251,7 @@ def _build_rated_pool(
                 "scheme_name": str(
                     result["meta"].get("scheme_name") or fund["scheme_name"]
                 ),
+                "scheme_category": str(result["meta"].get("scheme_category") or "Not provided"),
                 "expense_ratio": float(fund["expense_ratio"]),
                 "years_available": years_available,
             }
@@ -259,7 +261,53 @@ def _build_rated_pool(
     return pd.DataFrame(fund_metrics), histories, warnings
 
 
-def _render_leaderboard(rated: pd.DataFrame) -> None:
+@st.fragment
+def _render_pdf_tearsheet_export(
+    rated: pd.DataFrame,
+    histories: dict[int, pd.DataFrame],
+    weights: dict[str, float],
+) -> None:
+    if rated.empty:
+        return
+    st.markdown("**Export Institutional Tear-Sheet (PDF)**")
+    row_by_code = {
+        int(row["scheme_code"]): row for _, row in rated.iterrows()
+    }
+    fund_codes = list(row_by_code)
+    selected_code = st.selectbox(
+        "Select Fund for Tear-Sheet Export",
+        options=fund_codes,
+        format_func=lambda code: str(row_by_code[code]["scheme_name"]),
+        key="tearsheet_fund_code",
+    )
+    selected_row = row_by_code[int(selected_code)]
+    nav_history = histories.get(int(selected_code), pd.DataFrame(columns=["date", "nav"]))
+    try:
+        pdf_bytes = generate_fund_tearsheet_pdf(
+            fund_row=selected_row,
+            peer_df=rated,
+            nav_df=nav_history,
+            weights=weights,
+        )
+        scheme_code = int(selected_row["scheme_code"])
+        date_str = pd.Timestamp.now().strftime("%Y%m%d")
+        st.download_button(
+            label="⬇️ Download 1-Page PDF Tear-Sheet",
+            data=pdf_bytes,
+            file_name=f"QuantStar_TearSheet_{scheme_code}_{date_str}.pdf",
+            mime="application/pdf",
+            width="stretch",
+            key="download_fund_tearsheet_pdf",
+        )
+    except Exception as error:
+        st.error(f"Could not generate the tear-sheet: {error}")
+
+
+def _render_leaderboard(
+    rated: pd.DataFrame,
+    histories: dict[int, pd.DataFrame],
+    weights: dict[str, float],
+) -> None:
     if rated.empty:
         st.info("No funds with at least one year of usable history are available to rate.")
         return
@@ -291,6 +339,8 @@ def _render_leaderboard(rated: pd.DataFrame) -> None:
         """
         with podium_columns[rank - 1]:
             st.markdown(card, unsafe_allow_html=True)
+
+    _render_pdf_tearsheet_export(rated, histories, weights)
 
     st.markdown('<p class="section-kicker" style="margin-top:26px">Live peer ratings</p>', unsafe_allow_html=True)
     display = rated[
@@ -1111,7 +1161,7 @@ def _dashboard_fragment() -> None:
         ]
     )
     with ratings_tab:
-        _render_leaderboard(rated)
+        _render_leaderboard(rated, histories, _current_weights())
     with pool_tab:
         _render_search_and_pool()
     with analytics_tab:
