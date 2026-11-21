@@ -41,6 +41,13 @@ from regulatory_intelligence import (
     fetch_nifty_benchmark,
     parse_uploaded_holdings_csv,
 )
+from stock_engine import (
+    DEFAULT_WATCHLIST,
+    analyze_stock,
+    analyze_watchlist,
+    format_ticker,
+    score_to_rating,
+)
 
 PRESETS = {
     "Conservative": {
@@ -115,6 +122,12 @@ def _initialize_session() -> None:
         st.session_state["regulatory_holdings"] = default_holdings_for_peer_pool(
             st.session_state["peer_pool"]
         )
+    if "stock_watchlist" not in st.session_state:
+        st.session_state["stock_watchlist"] = list(DEFAULT_WATCHLIST)
+    if "scanned_stocks" not in st.session_state:
+        st.session_state["scanned_stocks"] = []
+    if "selected_screener_ticker" not in st.session_state:
+        st.session_state["selected_screener_ticker"] = DEFAULT_WATCHLIST[0]
 
 
 def _inject_styles() -> None:
@@ -170,6 +183,15 @@ def _inject_styles() -> None:
         .metric-pill-pos { color:#6ee7b7; }
         .metric-pill-cyan { color:#67e8f9; }
         .metric-pill-neg { color:#fda4af; }
+        .rating-pill { display:inline-flex; align-items:center; border-radius:999px; padding:3px 9px; font-size:.72rem; font-weight:700; white-space:nowrap; }
+        .rating-pill-strong-buy { background:rgba(16,185,129,.22); border:1px solid #10b981; color:#34d399; }
+        .rating-pill-buy { background:rgba(16,185,129,.12); border:1px solid rgba(16,185,129,.4); color:#6ee7b7; }
+        .rating-pill-hold { background:rgba(245,158,11,.16); border:1px solid #f59e0b; color:#fbbf24; }
+        .rating-pill-sell { background:rgba(244,63,94,.16); border:1px solid rgba(244,63,94,.5); color:#fda4af; }
+        .rating-pill-strong-sell { background:rgba(244,63,94,.28); border:1px solid #f43f5e; color:#ff4d6d; }
+        .stock-kpi-card { padding:14px 18px; border-radius:12px; border:1px solid var(--line); background:rgba(17,24,39,.6); }
+        .stock-kpi-title { font-size:.68rem; color:#9ca3af; text-transform:uppercase; font-weight:700; margin-bottom:4px; }
+        .stock-kpi-val { font-size:1.6rem; font-weight:800; line-height:1; }
         .section-kicker { color:#6ee7b7; font-size:.68rem; font-weight:800; letter-spacing:.12em; text-transform:uppercase; margin:0 0 8px; }
         .section-title { color:#f9fafb; font-size:1.1rem; font-weight:700; margin:0 0 12px; }
         [data-testid="stTabs"] [role="tablist"] { gap:8px; border-bottom:0; }
@@ -1637,8 +1659,8 @@ def _dashboard_fragment() -> None:
             f"""
             <div class="hero-row">
               <div>
-                <h1 class="hero-title"><span>QuantStar</span> // Dynamic MF Rating Engine</h1>
-                <p class="hero-subtitle">Peer-relative performance, risk, and cost analysis</p>
+                <h1 class="hero-title"><span>QuantStar</span> // Institutional Quant Engine</h1>
+                <p class="hero-subtitle">Custom Mutual Fund Rating Engine & Multi-Horizon Stock Screener</p>
               </div>
               <span class="status-pill"><span class="status-dot">●</span> MFAPI · {feed_state} NAV FEED</span>
             </div>
@@ -1666,13 +1688,14 @@ def _dashboard_fragment() -> None:
     for warning in warnings:
         st.warning(warning)
 
-    ratings_tab, pool_tab, analytics_tab, simulator_tab, regulatory_tab = st.tabs(
+    ratings_tab, pool_tab, analytics_tab, simulator_tab, regulatory_tab, stock_tab = st.tabs(
         [
             "Live Ratings Leaderboard",
             "Manage Peer Pool & Search",
             "Visual Analytics",
             "Investor Simulators",
             "Portfolio & Regulatory Intelligence",
+            "Multi-Horizon Stock Screener",
         ]
     )
     with ratings_tab:
@@ -1759,6 +1782,355 @@ def _dashboard_fragment() -> None:
             _current_weights(),
             float(st.session_state["risk_free_rate"]) / 100,
         )
+    with stock_tab:
+        _render_stock_screener()
+
+
+@st.fragment
+def _render_stock_screener() -> None:
+    st.markdown('<p class="section-kicker">Multi-Horizon Equity Engine</p>', unsafe_allow_html=True)
+    st.caption(
+        "Institutional-grade stock screening across three orthogonal time horizons: "
+        "Intraday (VWAP / EMA / RSI / RVOL), Short-Term Swing (MACD / 52W High Proximity), and "
+        "Long-Term Compounders (ROE / Margin / Valuation / 200-SMA) with volatility-adjusted ATR stop-loss and profit targets."
+    )
+
+    ctrl_col1, ctrl_col2, ctrl_col3 = st.columns([3, 1, 1])
+    with ctrl_col1:
+        default_tickers_str = ", ".join(st.session_state.get("stock_watchlist", DEFAULT_WATCHLIST))
+        watchlist_input = st.text_input(
+            "Watchlist Tickers (comma-separated)",
+            value=default_tickers_str,
+            key="screener_ticker_input",
+            help="Enter NSE/BSE stock symbols. Suffix .NS is automatically added if omitted.",
+        )
+    with ctrl_col2:
+        st.write("")
+        st.write("")
+        scan_btn = st.button("🔍 Scan Watchlist", key="screener_scan_btn", width="stretch")
+    with ctrl_col3:
+        st.write("")
+        st.write("")
+        reset_btn = st.button("↺ Reset Top 10", key="screener_reset_btn", width="stretch")
+
+    if reset_btn:
+        st.session_state["stock_watchlist"] = list(DEFAULT_WATCHLIST)
+        st.session_state["scanned_stocks"] = []
+        st.rerun()
+
+    parsed_tickers = [format_ticker(t.strip()) for t in watchlist_input.split(",") if t.strip()]
+    if parsed_tickers:
+        st.session_state["stock_watchlist"] = parsed_tickers
+
+    if scan_btn or not st.session_state.get("scanned_stocks"):
+        with st.spinner("Analyzing multi-horizon technicals & fundamentals via live feed..."):
+            st.session_state["scanned_stocks"] = analyze_watchlist(st.session_state["stock_watchlist"])
+
+    scanned = st.session_state.get("scanned_stocks", [])
+    if not scanned:
+        st.info("Enter tickers above and click 'Scan Watchlist' to begin screening.")
+        return
+
+    # Macro KPI Summary Cards
+    strong_buys = sum(
+        1 for s in scanned
+        if any(s[h]["rating"] == "Strong Buy" for h in ("intraday", "short_term", "long_term"))
+    )
+    buys = sum(
+        1 for s in scanned
+        if any(s[h]["rating"] == "Buy" for h in ("intraday", "short_term", "long_term"))
+        and not any(s[h]["rating"] == "Strong Buy" for h in ("intraday", "short_term", "long_term"))
+    )
+    holds = sum(
+        1 for s in scanned
+        if all(s[h]["rating"] == "Hold" for h in ("intraday", "short_term", "long_term"))
+    )
+    cautions = len(scanned) - (strong_buys + buys + holds)
+
+    kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+    with kpi1:
+        st.markdown(
+            f"""<div class="stock-kpi-card"><div class="stock-kpi-title">Coverage Universe</div>
+            <div class="stock-kpi-val" style="color:#F9FAFB">{len(scanned)} <span style="font-size:0.8rem;color:#9CA3AF">Stocks</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with kpi2:
+        st.markdown(
+            f"""<div class="stock-kpi-card"><div class="stock-kpi-title">High Conviction</div>
+            <div class="stock-kpi-val" style="color:#10B981">{strong_buys} <span style="font-size:0.8rem;color:#6EE7B7">Strong Buy</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with kpi3:
+        st.markdown(
+            f"""<div class="stock-kpi-card"><div class="stock-kpi-title">Constructive / Buy</div>
+            <div class="stock-kpi-val" style="color:#34D399">{buys} <span style="font-size:0.8rem;color:#A7F3D0">Buy</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with kpi4:
+        st.markdown(
+            f"""<div class="stock-kpi-card"><div class="stock-kpi-title">Neutral / Review</div>
+            <div class="stock-kpi-val" style="color:#F59E0B">{holds + max(0, cautions)} <span style="font-size:0.8rem;color:#FCD34D">Hold / Review</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+
+    st.markdown('<p class="section-kicker" style="margin-top:20px">Multi-Horizon Screener Board</p>', unsafe_allow_html=True)
+
+    table_rows = []
+    for s in scanned:
+        table_rows.append({
+            "Ticker": s["ticker"],
+            "Company": s["name"],
+            "Sector": s["sector"],
+            "Price (₹)": s["current_price"],
+            "Intraday Score": s["intraday"]["score"],
+            "Intraday Rating": s["intraday"]["rating"],
+            "Intraday SL / Target": f"₹{s['intraday']['atr_stop_loss']:,.1f} / ₹{s['intraday']['atr_target']:,.1f}",
+            "Swing Score": s["short_term"]["score"],
+            "Swing Rating": s["short_term"]["rating"],
+            "Swing SL / Target": f"₹{s['short_term']['atr_stop_loss']:,.1f} / ₹{s['short_term']['atr_target']:,.1f}",
+            "Long-Term Score": s["long_term"]["score"],
+            "Long-Term Rating": s["long_term"]["rating"],
+        })
+    df_screener = pd.DataFrame(table_rows)
+
+    st.dataframe(
+        df_screener,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Ticker": st.column_config.TextColumn(width="small"),
+            "Company": st.column_config.TextColumn(width="medium"),
+            "Sector": st.column_config.TextColumn(width="medium"),
+            "Price (₹)": st.column_config.NumberColumn(format="₹%.2f"),
+            "Intraday Score": st.column_config.ProgressColumn(
+                "Intraday Score", min_value=0, max_value=100, format="%.1f"
+            ),
+            "Intraday Rating": st.column_config.TextColumn(width="small"),
+            "Swing Score": st.column_config.ProgressColumn(
+                "Swing (1-12W)", min_value=0, max_value=100, format="%.1f"
+            ),
+            "Swing Rating": st.column_config.TextColumn(width="small"),
+            "Long-Term Score": st.column_config.ProgressColumn(
+                "Long-Term (3-5Y)", min_value=0, max_value=100, format="%.1f"
+            ),
+            "Long-Term Rating": st.column_config.TextColumn(width="small"),
+        },
+    )
+
+    # Multi-Horizon Strategic Positioning Matrix (Plotly)
+    st.markdown('<p class="section-kicker" style="margin-top:20px">Horizon Positioning Matrix</p>', unsafe_allow_html=True)
+    matrix_fig = go.Figure()
+
+    matrix_fig.add_shape(
+        type="rect",
+        x0=60, x1=100,
+        y0=60, y1=100,
+        fillcolor="rgba(16,185,129,0.12)",
+        line={"width": 1, "color": "rgba(16,185,129,0.4)"},
+        layer="below",
+    )
+    matrix_fig.add_annotation(
+        x=80, y=95,
+        text="Institutional Sweet Spot (Dual Momentum + Quality)",
+        showarrow=False,
+        font={"color": "#6EE7B7", "size": 11, "family": "Plus Jakarta Sans"},
+    )
+
+    tickers_list = [s["ticker"] for s in scanned]
+    swing_scores = [s["short_term"]["score"] for s in scanned]
+    lt_scores = [s["long_term"]["score"] for s in scanned]
+    intraday_scores = [s["intraday"]["score"] for s in scanned]
+    hover_texts = [
+        f"<b>{s['ticker']}</b> - {s['name']}<br>"
+        f"Current: ₹{s['current_price']:,.2f}<br>"
+        f"Intraday: {s['intraday']['score']:.1f} ({s['intraday']['rating']})<br>"
+        f"Swing: {s['short_term']['score']:.1f} ({s['short_term']['rating']})<br>"
+        f"Long-Term: {s['long_term']['score']:.1f} ({s['long_term']['rating']})"
+        for s in scanned
+    ]
+
+    matrix_fig.add_trace(
+        go.Scatter(
+            x=swing_scores,
+            y=lt_scores,
+            mode="markers+text",
+            text=tickers_list,
+            textposition="top center",
+            customdata=hover_texts,
+            hovertemplate="%{customdata}<extra></extra>",
+            marker={
+                "size": [14 + (sc / 100.0) * 12 for sc in intraday_scores],
+                "color": swing_scores,
+                "colorscale": [[0, "#F43F5E"], [0.4, "#F59E0B"], [0.65, "#34D399"], [1, "#10B981"]],
+                "cmin": 20,
+                "cmax": 90,
+                "showscale": True,
+                "colorbar": {"title": "Swing Score"},
+                "line": {"color": "rgba(255,255,255,0.7)", "width": 1.5},
+            },
+        )
+    )
+
+    matrix_fig.add_vline(x=50, line_dash="dash", line_color="rgba(156,163,175,0.4)")
+    matrix_fig.add_hline(y=50, line_dash="dash", line_color="rgba(156,163,175,0.4)")
+    matrix_fig.update_layout(
+        title="Multi-Horizon Positioning (Swing Momentum vs. Long-Term Compounder Quality)",
+        xaxis={"title": "Short-Term Swing Score (1-12W) →", "range": [10, 100]},
+        yaxis={"title": "Long-Term Quality Score (3-5Y+) →", "range": [10, 100]},
+        height=480,
+    )
+    st.plotly_chart(apply_modern_plotly_theme(matrix_fig), width="stretch")
+
+    # Deep-Dive Stock Inspector
+    st.markdown('<p class="section-kicker" style="margin-top:20px">Deep-Dive Stock Inspector</p>', unsafe_allow_html=True)
+    selected_ticker = st.selectbox(
+        "Select Stock for Full Signal Decomposition",
+        options=tickers_list,
+        index=0 if tickers_list else 0,
+        format_func=lambda t: f"{t} · {next((s['name'] for s in scanned if s['ticker'] == t), t)}",
+        key="screener_selected_stock",
+    )
+
+    stock_detail = next((s for s in scanned if s["ticker"] == selected_ticker), None)
+    if stock_detail:
+        feed_badge = "LIVE FEED" if stock_detail.get("is_live_feed") else "SIMULATED CACHE"
+        st.markdown(
+            f"""
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-radius:12px;background:rgba(30,41,59,0.5);border:1px solid rgba(255,255,255,0.08);margin-bottom:16px">
+              <div>
+                <span style="font-size:1.25rem;font-weight:800;color:#F9FAFB">{html.escape(stock_detail['name'])}</span>
+                <span style="color:#9CA3AF;font-size:0.85rem;margin-left:8px">({stock_detail['ticker']}) · {html.escape(stock_detail['sector'])}</span>
+              </div>
+              <div style="text-align:right">
+                <span style="font-size:1.35rem;font-weight:800;color:#34D399">₹{stock_detail['current_price']:,.2f}</span>
+                <span style="font-size:0.75rem;color:#9CA3AF;display:block">{feed_badge}</span>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        h_col1, h_col2, h_col3 = st.columns(3)
+
+        # Intraday Card
+        intra = stock_detail["intraday"]
+        intra_rating_class = "rating-pill-strong-buy" if intra["rating"] == "Strong Buy" else ("rating-pill-buy" if intra["rating"] == "Buy" else ("rating-pill-hold" if intra["rating"] == "Hold" else "rating-pill-sell"))
+        with h_col1:
+            st.markdown(
+                f"""
+                <div class="glass-card" style="min-height:360px">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span style="font-size:0.75rem;font-weight:800;color:#22D3EE;letter-spacing:0.08em;text-transform:uppercase">1. Intraday Engine</span>
+                    <span class="rating-pill {intra_rating_class}">{intra['rating']}</span>
+                  </div>
+                  <div class="score-line" style="margin:12px 0 8px">
+                    <span class="score-value">{intra['score']:.1f}</span>
+                    <span class="score-max">/ 100</span>
+                  </div>
+                  <p style="font-size:0.78rem;color:#CBD5E1;line-height:1.4;min-height:38px">{html.escape(intra['summary'])}</p>
+                  <div style="padding:10px 0;border-top:1px solid rgba(255,255,255,0.08);margin-top:8px">
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">ATR Stop-Loss</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#FDA4AF">₹{intra['atr_stop_loss']:,.2f}</span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">ATR Profit Target</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#6EE7B7">₹{intra['atr_target']:,.2f}</span>
+                    </div>
+                  </div>
+                  <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px">
+                    <span class="section-kicker" style="font-size:0.62rem">Core Signals</span>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+                      <div><span class="mini-label">SESSION VWAP</span><span class="mini-value">₹{intra['signals'].get('vwap', 0):,.1f}</span></div>
+                      <div><span class="mini-label">VWAP SPREAD</span><span class="mini-value {'metric-pill-pos' if intra['signals'].get('price_vs_vwap_pct', 0) >= 0 else 'metric-pill-neg'}">{intra['signals'].get('price_vs_vwap_pct', 0):+.2f}%</span></div>
+                      <div><span class="mini-label">5M RSI(14)</span><span class="mini-value">{intra['signals'].get('rsi_5m', 0):.1f}</span></div>
+                      <div><span class="mini-label">RVOL (VOL/AVG)</span><span class="mini-value">{intra['signals'].get('rvol', 0):.2f}x</span></div>
+                    </div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        # Swing Card
+        swing = stock_detail["short_term"]
+        swing_rating_class = "rating-pill-strong-buy" if swing["rating"] == "Strong Buy" else ("rating-pill-buy" if swing["rating"] == "Buy" else ("rating-pill-hold" if swing["rating"] == "Hold" else "rating-pill-sell"))
+        with h_col2:
+            st.markdown(
+                f"""
+                <div class="glass-card" style="min-height:360px">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span style="font-size:0.75rem;font-weight:800;color:#F59E0B;letter-spacing:0.08em;text-transform:uppercase">2. Short-Term Swing (1-12W)</span>
+                    <span class="rating-pill {swing_rating_class}">{swing['rating']}</span>
+                  </div>
+                  <div class="score-line" style="margin:12px 0 8px">
+                    <span class="score-value">{swing['score']:.1f}</span>
+                    <span class="score-max">/ 100</span>
+                  </div>
+                  <p style="font-size:0.78rem;color:#CBD5E1;line-height:1.4;min-height:38px">{html.escape(swing['summary'])}</p>
+                  <div style="padding:10px 0;border-top:1px solid rgba(255,255,255,0.08);margin-top:8px">
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">Swing Stop-Loss</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#FDA4AF">₹{swing['atr_stop_loss']:,.2f}</span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">Swing Profit Target</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#6EE7B7">₹{swing['atr_target']:,.2f}</span>
+                    </div>
+                  </div>
+                  <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px">
+                    <span class="section-kicker" style="font-size:0.62rem">Core Signals</span>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+                      <div><span class="mini-label">EMA-21 / SMA-50</span><span class="mini-value">₹{swing['signals'].get('ema21_daily', 0):,.0f} / {swing['signals'].get('sma50_daily', 0):,.0f}</span></div>
+                      <div><span class="mini-label">DAILY MACD HIST</span><span class="mini-value {'metric-pill-pos' if swing['signals'].get('macd_hist', 0) >= 0 else 'metric-pill-neg'}">{swing['signals'].get('macd_hist', 0):+.2f}</span></div>
+                      <div><span class="mini-label">DAILY RSI(14)</span><span class="mini-value">{swing['signals'].get('rsi_daily', 0):.1f}</span></div>
+                      <div><span class="mini-label">52W HIGH DIST</span><span class="mini-value">{swing['signals'].get('distance_52w_high_pct', 0):.1f}%</span></div>
+                    </div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        # Long-Term Card
+        lt = stock_detail["long_term"]
+        lt_rating_class = "rating-pill-strong-buy" if lt["rating"] == "Strong Buy" else ("rating-pill-buy" if lt["rating"] == "Buy" else ("rating-pill-hold" if lt["rating"] == "Hold" else "rating-pill-sell"))
+        with h_col3:
+            st.markdown(
+                f"""
+                <div class="glass-card" style="min-height:360px">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span style="font-size:0.75rem;font-weight:800;color:#10B981;letter-spacing:0.08em;text-transform:uppercase">3. Long-Term (3-5Y+)</span>
+                    <span class="rating-pill {lt_rating_class}">{lt['rating']}</span>
+                  </div>
+                  <div class="score-line" style="margin:12px 0 8px">
+                    <span class="score-value">{lt['score']:.1f}</span>
+                    <span class="score-max">/ 100</span>
+                  </div>
+                  <p style="font-size:0.78rem;color:#CBD5E1;line-height:1.4;min-height:38px">{html.escape(lt['summary'])}</p>
+                  <div style="padding:10px 0;border-top:1px solid rgba(255,255,255,0.08);margin-top:8px">
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">Key Support (200-SMA)</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#FDA4AF">₹{lt['atr_stop_loss']:,.2f}</span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">3-Year Intrinsic Target</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#6EE7B7">₹{lt['atr_target']:,.2f}</span>
+                    </div>
+                  </div>
+                  <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px">
+                    <span class="section-kicker" style="font-size:0.62rem">Fundamentals & Trend</span>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+                      <div><span class="mini-label">ROE / NET MARGIN</span><span class="mini-value">{lt['signals'].get('roe', 0):.1f}% / {lt['signals'].get('profit_margin', 0):.1f}%</span></div>
+                      <div><span class="mini-label">P/E & P/B RATIO</span><span class="mini-value">{lt['signals'].get('pe_ratio', 0):.1f}x / {lt['signals'].get('pb_ratio', 0):.1f}x</span></div>
+                      <div><span class="mini-label">DEBT / EQUITY</span><span class="mini-value">{lt['signals'].get('debt_to_equity', 0):.1f}%</span></div>
+                      <div><span class="mini-label">200-SMA SPREAD</span><span class="mini-value {'metric-pill-pos' if lt['signals'].get('price_vs_sma200_pct', 0) >= 0 else 'metric-pill-neg'}">{lt['signals'].get('price_vs_sma200_pct', 0):+.1f}%</span></div>
+                    </div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
 
 
 def main() -> None:
