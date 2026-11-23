@@ -430,12 +430,12 @@ def run_star_trap_backtest(
     def status_for(row: pd.Series) -> str:
         is_trap = (row["past_stars"] >= 4 and row["forward_3y_cagr"] < median_forward_cagr) or row["rating_shift"] <= -2
         if is_trap:
-            return "⚠️ Star Trap"
+            return "▼ Star Trap"
         if row["past_stars"] >= 4 and row["current_stars"] >= 4:
-            return "✅ Consistent Compounder"
+            return "▲ Consistent Compounder"
         if row["rating_shift"] >= 2 or (row["past_stars"] <= 3 and row["current_stars"] >= 4):
-            return "🚀 Rising Star"
-        return "➖ Neutral"
+            return "▲ Rising Star"
+        return "— Neutral"
 
     results["status"] = results.apply(status_for, axis=1)
     rho = float("nan")
@@ -454,7 +454,7 @@ def run_star_trap_backtest(
         "summary": {
             "spearman_rho": rho,
             "five_star_hit_rate": five_star_hit_rate,
-            "star_trap_count": int((results["status"] == "⚠️ Star Trap").sum()),
+            "star_trap_count": int((results["status"] == "▼ Star Trap").sum()),
             "median_forward_cagr": median_forward_cagr,
         },
         "excluded": excluded,

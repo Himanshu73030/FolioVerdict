@@ -1,4 +1,4 @@
-"""Streamlit dashboard for peer-relative Indian mutual fund ratings."""
+"""Streamlit dashboard for peer-relative Indian mutual fund ratings and multi-horizon stock screener."""
 
 from __future__ import annotations
 
@@ -8,11 +8,18 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 import streamlit as st
 
-st.set_page_config(page_title="QuantStar Fund Ratings", page_icon="📈", layout="wide")
+st.set_page_config(page_title="QuantStar Institutional Quant Engine", page_icon=":material/candlestick_chart:", layout="wide")
 
-from data_fetcher import fetch_scheme_history, get_default_peer_group, search_schemes
+from icons import render_icon, render_star_svgs
+from data_fetcher import (
+    fetch_scheme_history,
+    fetch_schemes_parallel,
+    get_default_peer_group,
+    search_schemes,
+)
 from quant_engine import (
     SCORE_COLUMNS,
     calculate_capture_ratios,
@@ -21,26 +28,37 @@ from quant_engine import (
     calculate_jensen_alpha_beta,
     calculate_rolling_beat_rate,
     calculate_ulcer_index,
+    downsample_series,
     normalize_weights,
     rate_funds,
 )
-from pdf_generator import generate_fund_tearsheet_pdf
-from simulators import calculate_post_tax_takehome, run_star_trap_backtest, simulate_sip
-from regulatory_intelligence import (
-    HISTORICAL_REGIMES,
-    MONTHLY_REGIMES,
-    apply_illiquidity_penalty,
-    calculate_portfolio_diversification_score,
-    classify_nifty_months,
-    common_stocks_breakdown,
-    compute_holdings_overlap,
-    compute_sebi_liquidity_scores,
-    default_holdings_for_peer_pool,
-    default_liquidity_metadata,
-    evaluate_funds_by_regime,
-    fetch_nifty_benchmark,
-    parse_uploaded_holdings_csv,
-)
+
+DEFAULT_WATCHLIST = [
+    "RELIANCE.NS",
+    "TCS.NS",
+    "HDFCBANK.NS",
+    "INFY.NS",
+    "ICICIBANK.NS",
+    "BHARTIARTL.NS",
+    "LT.NS",
+    "SUNPHARMA.NS",
+    "TATAMOTORS.NS",
+    "BAJFINANCE.NS",
+]
+
+PLOTLY_CONFIG = {
+    "displayModeBar": False,
+    "staticPlot": False,
+    "responsive": True,
+}
+
+NAV_WORKSPACES = [
+    ":material/leaderboard: MF Ratings & Analytics",
+    ":material/science: Simulators & Backtest",
+    ":material/verified_user: Regulatory & Overlap",
+    ":material/candlestick_chart: Live Stock Screener",
+    ":material/tune: Manage Peer Pool",
+]
 
 PRESETS = {
     "Conservative": {
@@ -107,84 +125,474 @@ def _initialize_session() -> None:
     st.session_state.setdefault("regulatory_penalty_threshold", 10.0)
     st.session_state.setdefault("regulatory_penalty_max", 15.0)
     st.session_state.setdefault("regulatory_holdings_upload", None)
-    if "regulatory_liquidity_metadata" not in st.session_state:
-        st.session_state["regulatory_liquidity_metadata"] = default_liquidity_metadata(
-            st.session_state["peer_pool"]
-        )
-    if "regulatory_holdings" not in st.session_state:
-        st.session_state["regulatory_holdings"] = default_holdings_for_peer_pool(
-            st.session_state["peer_pool"]
-        )
+    st.session_state.setdefault("regulatory_liquidity_metadata", None)
+    st.session_state.setdefault("regulatory_holdings", None)
+    if "stock_watchlist" not in st.session_state:
+        st.session_state["stock_watchlist"] = list(DEFAULT_WATCHLIST)
+    if "scanned_stocks" not in st.session_state:
+        st.session_state["scanned_stocks"] = []
+    if "selected_screener_ticker" not in st.session_state:
+        st.session_state["selected_screener_ticker"] = DEFAULT_WATCHLIST[0]
+    if "active_nav_workspace" not in st.session_state:
+        st.session_state["active_nav_workspace"] = NAV_WORKSPACES[0]
 
 
 def _inject_styles() -> None:
     st.markdown(
         """
         <style>
-        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
         :root {
             --ink: #f9fafb;
             --muted: #9ca3af;
-            --emerald: #10b981;
-            --cyan: #22d3ee;
-            --rose: #f43f5e;
-            --line: rgba(255,255,255,.08);
+            --surface: rgba(17, 24, 39, 0.92);
+            --surface-card: #111827;
+            --surface-elevated: #1f2937;
+            --line: rgba(255, 255, 255, 0.08);
+            --line-strong: rgba(255, 255, 255, 0.16);
+            --brand-emerald: #10b981;
+            --brand-cyan: #22d3ee;
+            --brand-amber: #f59e0b;
+            --brand-rose: #f43f5e;
+            --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
         }
         html, body, [class*="css"], [data-testid="stMarkdownContainer"] {
-            font-family: 'Plus Jakarta Sans', sans-serif;
+            font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        }
+        .tabular-nums, .mini-value, .score-value, .stock-kpi-val, .summary-main, [data-testid="stDataFrame"], [data-testid="stMetricValue"] {
+            font-variant-numeric: tabular-nums;
         }
         [data-testid="stAppViewContainer"] > .main .block-container {
-            padding-top: 1.5rem;
+            padding-top: 1.2rem;
+            padding-bottom: 2.5rem;
             max-width: 1540px;
         }
-        [data-testid="stAppViewContainer"] {
-            background: linear-gradient(180deg, #0b0f19 0%, #0c111d 55%, #0b0f19 100%);
+        [data-testid="stAppViewContainer"] { background: #0b0f19; }
+        [data-testid="stSidebar"] { background: #0e1420; border-right: 1px solid var(--line); }
+
+        /* --- 60fps GPU-Composited Keyframe Animations --- */
+        @keyframes qsViewEnter {
+            0% { opacity: 0; transform: translateY(6px); }
+            100% { opacity: 1; transform: translateY(0); }
         }
-        [data-testid="stSidebar"] {
-            background: #0e1420;
-            border-right: 1px solid var(--line);
+        @keyframes qsCardRise {
+            0% { opacity: 0; transform: translateY(8px); }
+            100% { opacity: 1; transform: translateY(0); }
         }
-        .hero-row { display:flex; align-items:center; justify-content:space-between; gap:20px; margin:4px 0 24px; }
-        .hero-title { margin:0; color:var(--ink); font-size:clamp(1.6rem, 3vw, 2.25rem); font-weight:800; line-height:1.15; }
-        .hero-title span { color:#34d399; background:linear-gradient(90deg,#34d399,#22d3ee); background-clip:text; -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
-        .hero-subtitle { margin:7px 0 0; color:var(--muted); font-size:.88rem; }
-        .status-pill { display:inline-flex; align-items:center; gap:8px; border:1px solid rgba(16,185,129,.28); background:rgba(16,185,129,.09); border-radius:999px; padding:7px 11px; color:#a7f3d0; font-size:.72rem; font-weight:700; white-space:nowrap; }
-        .status-dot { color:#34d399; text-shadow:0 0 10px rgba(52,211,153,.8); }
-        .glass-card { height:100%; min-height:240px; padding:20px; border-radius:16px; border:1px solid rgba(255,255,255,.08); background:linear-gradient(145deg,rgba(30,41,59,.7),rgba(15,23,42,.85)); backdrop-filter:blur(12px); transition:transform .25s cubic-bezier(.4,0,.2,1), border-color .25s ease, box-shadow .25s ease; animation:rise-in .4s ease both; }
-        .glass-card:hover { transform:translateY(-4px); border-color:rgba(52,211,153,.35); box-shadow:0 12px 34px rgba(16,185,129,.08),0 0 24px rgba(99,102,241,.08); }
-        .podium-card.rank-1 { border-top:2px solid #fbbf24; }
-        .podium-card.rank-2 { border-top:2px solid #cbd5e1; }
-        .podium-card.rank-3 { border-top:2px solid #c08457; }
-        .podium-top { display:flex; align-items:center; justify-content:space-between; gap:8px; }
-        .rank-medal { color:#fbbf24; font-size:.72rem; font-weight:800; letter-spacing:.08em; }
-        .rank-2 .rank-medal { color:#cbd5e1; }
-        .rank-3 .rank-medal { color:#d19a6a; }
-        .star-badge { display:inline-flex; border-radius:999px; padding:5px 9px; color:#422006; background:linear-gradient(110deg,#f59e0b,#fbbf24); box-shadow:0 0 15px rgba(245,158,11,.16); font-size:.78rem; font-weight:800; text-shadow:0 0 8px rgba(255,255,255,.45); white-space:nowrap; }
-        .fund-title { margin:18px 0 6px; min-height:42px; color:var(--ink); font-size:1rem; font-weight:700; line-height:1.35; }
-        .score-line { display:flex; align-items:baseline; gap:6px; margin:10px 0 16px; }
-        .score-value { color:#f9fafb; font-size:2rem; font-weight:800; line-height:1; }
-        .score-max { color:var(--muted); font-size:.8rem; }
-        .card-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; border-top:1px solid var(--line); padding-top:14px; }
-        .mini-label { display:block; color:#9ca3af; font-size:.62rem; line-height:1.3; }
-        .mini-value { display:block; margin-top:5px; font-size:.78rem; font-weight:700; white-space:nowrap; }
-        .metric-pill-pos { color:#6ee7b7; }
-        .metric-pill-cyan { color:#67e8f9; }
-        .metric-pill-neg { color:#fda4af; }
-        .section-kicker { color:#6ee7b7; font-size:.68rem; font-weight:800; letter-spacing:.12em; text-transform:uppercase; margin:0 0 8px; }
-        .section-title { color:#f9fafb; font-size:1.1rem; font-weight:700; margin:0 0 12px; }
-        [data-testid="stTabs"] [role="tablist"] { gap:8px; border-bottom:0; }
-        [data-testid="stTabs"] button[role="tab"] { border:1px solid transparent; border-radius:999px; padding:8px 15px; color:#9ca3af; background:rgba(255,255,255,.025); transition:all .2s ease; }
-        [data-testid="stTabs"] button[role="tab"]:hover { color:#f9fafb; background:rgba(255,255,255,.07); }
-        [data-testid="stTabs"] button[role="tab"][aria-selected="true"] { color:#a7f3d0; background:rgba(16,185,129,.12); border-color:rgba(16,185,129,.25); }
-        [data-testid="stTabs"] [data-baseweb="tab-border"] { display:none; }
-        div[data-testid="stButton"] button, div[data-testid="stDownloadButton"] button { border-radius:10px; transition:transform .18s ease, border-color .18s ease, background .18s ease; }
-        div[data-testid="stButton"] button:hover, div[data-testid="stDownloadButton"] button:hover { transform:translateY(-1px); border-color:rgba(52,211,153,.45); }
-        div[data-testid="stSlider"] [data-baseweb="slider"] { padding-top:2px; }
-        @keyframes rise-in { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:translateY(0); } }
-        @media (max-width: 760px) {
-            .hero-row { align-items:flex-start; flex-direction:column; }
-            .glass-card { min-height:220px; padding:16px; }
-            .fund-title { min-height:58px; }
+        @keyframes qsScaleX {
+            0% { transform: scaleX(0); }
+            100% { transform: scaleX(1); }
+        }
+        @keyframes qsPulse {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.25); opacity: 0.65; }
+        }
+        @keyframes qsShimmer {
+            0% { background-position: -200% 0; }
+            100% { background-position: 200% 0; }
+        }
+
+        .qs-view-enter {
+            animation: qsViewEnter 220ms var(--ease-out-quint) both;
+            will-change: transform, opacity;
+        }
+        .qs-card-stagger-1 {
+            animation: qsCardRise 260ms var(--ease-out-quint) 0ms both;
+            will-change: transform, opacity;
+        }
+        .qs-card-stagger-2 {
+            animation: qsCardRise 260ms var(--ease-out-quint) 40ms both;
+            will-change: transform, opacity;
+        }
+        .qs-card-stagger-3 {
+            animation: qsCardRise 260ms var(--ease-out-quint) 80ms both;
+            will-change: transform, opacity;
+        }
+        .qs-card-stagger-4 {
+            animation: qsCardRise 260ms var(--ease-out-quint) 120ms both;
+            will-change: transform, opacity;
+        }
+
+        /* --- Top Command Header --- */
+        .command-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 4px 0 12px;
+            border-bottom: 1px solid var(--line);
+            margin-bottom: 12px;
+        }
+        .brand-cluster { display: flex; align-items: baseline; gap: 10px; }
+        .brand-title {
+            font-size: 1.6rem;
+            font-weight: 900;
+            letter-spacing: -0.03em;
+            background: linear-gradient(90deg, #34d399 0%, #22d3ee 100%);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+        .brand-badge {
+            font-size: 0.65rem;
+            font-weight: 800;
+            color: #9ca3af;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+        }
+        .status-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            border: 1px solid rgba(16, 185, 129, 0.28);
+            background: rgba(16, 185, 129, 0.09);
+            border-radius: 999px;
+            padding: 4px 12px;
+            color: #a7f3d0;
+            font-size: 0.72rem;
+            font-weight: 700;
+        }
+        .status-dot {
+            display: inline-block;
+            color: #34d399;
+            text-shadow: 0 0 10px rgba(52, 211, 153, 0.8);
+            animation: qsPulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+            transform-origin: center;
+            will-change: transform, opacity;
+        }
+
+        /* --- 4-Level Typographic Scale & 8px Rhythm --- */
+        .workspace-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 6px 0 14px;
+            margin-bottom: 16px;
+            border-bottom: 1px solid var(--line);
+        }
+        .workspace-title {
+            font-size: 1.35rem; /* 22px-24px */
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: #f9fafb;
+            margin: 0;
+            line-height: 1.25;
+        }
+        .workspace-subtitle {
+            font-size: 0.8125rem; /* ~13px */
+            font-weight: 500;
+            color: #9ca3af;
+            margin: 4px 0 0;
+            line-height: 1.4;
+        }
+        .section-header-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin: 24px 0 12px;
+        }
+        .section-title-clean {
+            font-size: 1rem; /* 16px */
+            font-weight: 600;
+            color: #e5e7eb;
+            margin: 0;
+            letter-spacing: -0.01em;
+        }
+        .section-kicker {
+            color: #6ee7b7;
+            font-size: 0.68rem;
+            font-weight: 800;
+            letter-spacing: 0.1em;
+            text-transform: uppercase;
+            margin: 0 0 8px;
+        }
+
+        /* --- Interactive Navigation Pills --- */
+        div[data-testid="stSegmentedControl"] [data-baseweb="button-group"] {
+            background: rgba(17, 24, 39, 0.7);
+            border: 1px solid var(--line);
+            border-radius: 999px;
+            padding: 3px;
+            gap: 3px;
+        }
+        div[data-testid="stSegmentedControl"] button {
+            border-radius: 999px !important;
+            border: 1px solid transparent !important;
+            background: transparent !important;
+            color: #9ca3af !important;
+            font-weight: 600 !important;
+            font-size: 0.82rem !important;
+            padding: 6px 14px !important;
+            min-height: 38px !important;
+            transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, transform 120ms ease !important;
+            will-change: transform;
+        }
+        div[data-testid="stSegmentedControl"] button:hover {
+            color: #f9fafb !important;
+            transform: translateY(-1px);
+        }
+        div[data-testid="stSegmentedControl"] button:active {
+            transform: scale(0.97) !important;
+        }
+        div[data-testid="stSegmentedControl"] button[aria-checked="true"],
+        div[data-testid="stSegmentedControl"] button[data-checked="true"] {
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), #1e293b) !important;
+            color: #34d399 !important;
+            border: 1px solid #10b981 !important;
+        }
+
+        /* --- Native Material Icon Styling --- */
+        div[data-testid="stSegmentedControl"] button span[data-testid="stIconMaterial"],
+        div[data-testid="stSegmentedControl"] button [class*="material-symbols"],
+        button span[data-testid="stIconMaterial"],
+        button [class*="material-symbols"] {
+            opacity: 0.85;
+            font-size: 1.05rem !important;
+            vertical-align: middle;
+            transition: opacity 160ms ease, color 160ms ease;
+        }
+        div[data-testid="stSegmentedControl"] button[aria-checked="true"] span[data-testid="stIconMaterial"],
+        div[data-testid="stSegmentedControl"] button[aria-checked="true"] [class*="material-symbols"],
+        div[data-testid="stSegmentedControl"] button[data-checked="true"] span[data-testid="stIconMaterial"],
+        div[data-testid="stSegmentedControl"] button[data-checked="true"] [class*="material-symbols"] {
+            opacity: 1.0;
+            color: #10b981 !important;
+        }
+
+        /* --- Institutional SVG Icon Badges --- */
+        .qs-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            vertical-align: middle;
+            line-height: 1;
+        }
+        .qs-icon-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            background: rgba(16, 185, 129, 0.12);
+            border: 1px solid rgba(16, 185, 129, 0.25);
+            border-radius: 8px;
+            padding: 5px;
+            line-height: 1;
+            vertical-align: middle;
+        }
+        .qs-icon-badge.cyan {
+            background: rgba(34, 211, 238, 0.12);
+            border-color: rgba(34, 211, 238, 0.25);
+        }
+        .qs-icon-badge.amber {
+            background: rgba(245, 158, 11, 0.12);
+            border-color: rgba(245, 158, 11, 0.25);
+        }
+        .qs-icon-badge.rose {
+            background: rgba(244, 63, 94, 0.12);
+            border-color: rgba(244, 63, 94, 0.25);
+        }
+        .qs-icon-badge.slate {
+            background: rgba(148, 163, 184, 0.10);
+            border-color: rgba(148, 163, 184, 0.20);
+        }
+        .qs-star-group {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            vertical-align: middle;
+        }
+
+        /* --- Tactile Cards & Micro-Interactions --- */
+        .glass-card {
+            height: 100%;
+            min-height: 200px;
+            padding: 16px;
+            border-radius: 12px;
+            border: 1px solid var(--line);
+            background: var(--surface);
+            transition: transform 180ms var(--ease-out-quint), border-color 180ms ease, box-shadow 180ms ease;
+            will-change: transform;
+        }
+        .glass-card:hover {
+            transform: translateY(-2px);
+            border-color: rgba(16, 185, 129, 0.45);
+            box-shadow: 0 6px 20px -4px rgba(16, 185, 129, 0.12);
+        }
+        .podium-card.rank-1 { border-top: 2px solid #fbbf24; }
+        .podium-card.rank-2 { border-top: 2px solid #cbd5e1; }
+        .podium-card.rank-3 { border-top: 2px solid #c08457; }
+        .podium-top { display: flex; align-items: center; justify-content: space-between; }
+        .rank-medal { color: #fbbf24; font-size: 0.72rem; font-weight: 800; }
+        .star-badge {
+            border-radius: 999px;
+            padding: 3px 8px;
+            color: #422006;
+            background: linear-gradient(110deg, #f59e0b, #fbbf24);
+            font-size: 0.75rem;
+            font-weight: 800;
+        }
+        .fund-title {
+            margin: 12px 0 6px;
+            min-height: 38px;
+            color: var(--ink);
+            font-size: 0.92rem;
+            font-weight: 700;
+            line-height: 1.35;
+        }
+        .score-line { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 4px; }
+        .score-value { color: #f9fafb; font-size: 1.8rem; font-weight: 800; line-height: 1; }
+        .score-max { color: #9ca3af; font-size: 0.8rem; font-weight: 600; }
+        .score-bar-track {
+            height: 4px;
+            background: rgba(255, 255, 255, 0.08);
+            border-radius: 999px;
+            overflow: hidden;
+            margin: 4px 0 10px;
+        }
+        .score-bar-fill {
+            height: 100%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #10b981 0%, #22d3ee 50%, #f59e0b 100%);
+            transform-origin: left center;
+            animation: qsScaleX 420ms var(--ease-out-quint) both;
+            will-change: transform;
+        }
+        .card-metrics {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+            border-top: 1px solid var(--line);
+            padding-top: 10px;
+        }
+        .mini-label { color: #9ca3af; font-size: 0.62rem; font-weight: 600; text-transform: uppercase; }
+        .mini-value { margin-top: 2px; font-size: 0.78rem; font-weight: 700; }
+
+        /* Semantic metric colors with high contrast (>= 4.5:1) */
+        .metric-pill-pos { color: #34d399 !important; font-weight: 700; }
+        .metric-pill-neg { color: #fda4af !important; font-weight: 700; }
+        .metric-pill-neutral { color: #d1d5db !important; font-weight: 600; }
+        .metric-pill-amber { color: #fcd34d !important; font-weight: 700; }
+        .metric-pill-cyan { color: #38bdf8 !important; font-weight: 700; }
+
+        .rating-pill { border-radius: 999px; padding: 2px 8px; font-size: 0.72rem; font-weight: 700; }
+        .rating-pill-strong-buy { background: rgba(16, 185, 129, 0.22); border: 1px solid #10b981; color: #34d399; }
+        .rating-pill-buy { background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.4); color: #6ee7b7; }
+        .rating-pill-hold { background: rgba(245, 158, 11, 0.16); border: 1px solid #f59e0b; color: #fbbf24; }
+        .rating-pill-sell { background: rgba(244, 63, 94, 0.16); border: 1px solid rgba(244, 63, 94, 0.5); color: #fda4af; }
+        .rating-pill-strong-sell { background: rgba(244, 63, 94, 0.28); border: 1px solid #f43f5e; color: #ff4d6d; }
+        
+        .stock-kpi-card {
+            padding: 14px 18px;
+            border-radius: 12px;
+            border: 1px solid var(--line);
+            background: var(--surface);
+            transition: transform 180ms var(--ease-out-quint), border-color 180ms ease;
+        }
+        .stock-kpi-card:hover {
+            transform: translateY(-1px);
+            border-color: rgba(16, 185, 129, 0.35);
+        }
+        .stock-kpi-title {
+            font-size: 0.68rem;
+            color: #9ca3af;
+            text-transform: uppercase;
+            font-weight: 700;
+            letter-spacing: 0.06em;
+            margin-bottom: 6px;
+        }
+        .stock-kpi-val { font-size: 1.55rem; font-weight: 800; line-height: 1.1; }
+
+        /* --- Tactile Buttons, Popovers & Expanders (WCAG AA Touch Targets) --- */
+        div[data-testid="stButton"] button,
+        div[data-testid="stDownloadButton"] button,
+        div[data-testid="stPopover"] button {
+            border-radius: 10px;
+            font-weight: 600;
+            min-height: 38px !important;
+            transition: transform 120ms ease, border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease !important;
+        }
+        div[data-testid="stButton"] button:hover,
+        div[data-testid="stDownloadButton"] button:hover,
+        div[data-testid="stPopover"] button:hover {
+            transform: translateY(-1px);
+            border-color: rgba(52, 211, 153, 0.45) !important;
+            box-shadow: 0 4px 14px -2px rgba(52, 211, 153, 0.15) !important;
+        }
+        div[data-testid="stButton"] button:active,
+        div[data-testid="stDownloadButton"] button:active,
+        div[data-testid="stPopover"] button:active {
+            transform: scale(0.98) !important;
+        }
+        div[data-testid="stButton"] button:focus-visible,
+        div[data-testid="stDownloadButton"] button:focus-visible,
+        div[data-testid="stPopover"] button:focus-visible,
+        div[data-testid="stSegmentedControl"] button:focus-visible {
+            outline: 2px solid #10b981 !important;
+            outline-offset: 2px !important;
+        }
+        details[data-testid="stExpander"] summary {
+            border-radius: 8px;
+            transition: background-color 180ms ease !important;
+        }
+        details[data-testid="stExpander"] summary:hover {
+            background-color: rgba(255, 255, 255, 0.03) !important;
+        }
+
+        /* --- Structured Empty States & Callouts --- */
+        .empty-state-card {
+            padding: 32px 24px;
+            border-radius: 12px;
+            border: 1px dashed rgba(255, 255, 255, 0.14);
+            background: rgba(17, 24, 39, 0.45);
+            text-align: center;
+            margin: 16px 0;
+        }
+        .empty-state-title {
+            font-size: 1.05rem;
+            font-weight: 700;
+            color: #f9fafb;
+            margin-bottom: 6px;
+        }
+        .empty-state-desc {
+            font-size: 0.82rem;
+            color: #9ca3af;
+            max-width: 480px;
+            margin: 0 auto 16px;
+            line-height: 1.5;
+        }
+
+        /* --- Institutional Skeleton Shimmer System (Bone-level animation) --- */
+        .qs-skeleton-card {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            padding: 16px;
+            height: 100%;
+            min-height: 220px;
+        }
+        .qs-skeleton-card.rank-1 { border-top: 2px solid #fbbf24; }
+        .qs-skeleton-card.rank-2 { border-top: 2px solid #cbd5e1; }
+        .qs-skeleton-card.rank-3 { border-top: 2px solid #c08457; }
+
+        .qs-skeleton-bone {
+            background: linear-gradient(90deg, rgba(255,255,255,0.04) 0%, rgba(255,255,255,0.11) 50%, rgba(255,255,255,0.04) 100%);
+            background-size: 200% 100%;
+            animation: qsShimmer 1.6s ease-in-out infinite;
+            border-radius: 4px;
+        }
+
+        .qs-skeleton-kpi {
+            background: var(--surface);
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            padding: 12px 16px;
+            min-height: 68px;
+        }
+
+        /* --- Accessibility: Reduced Motion Fallback --- */
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+                scroll-behavior: auto !important;
+            }
         }
         </style>
         """,
@@ -192,18 +600,156 @@ def _inject_styles() -> None:
     )
 
 
-def apply_modern_plotly_theme(figure: go.Figure) -> go.Figure:
-    figure.update_layout(
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(17,24,39,.4)",
-        font={"family": "Plus Jakarta Sans, sans-serif", "color": "#9CA3AF", "size": 12},
-        hovermode="x unified",
-        hoverlabel={"bgcolor": "#1F2937", "bordercolor": "#374151", "font": {"color": "#F9FAFB"}},
-        margin={"l": 20, "r": 20, "t": 52, "b": 24},
-        colorway=["#10B981", "#22D3EE", "#F59E0B", "#F43F5E", "#818CF8", "#A3E635"],
-        legend={"bgcolor": "rgba(0,0,0,0)", "font": {"color": "#D1D5DB"}},
+def render_podium_skeleton(count: int = 3) -> None:
+    """Render pixel-perfect skeleton cards mirroring the 3 podium cards."""
+    ranks = {1: "rank-1", 2: "rank-2", 3: "rank-3"}
+    cols = st.columns(count)
+    for rank in range(1, count + 1):
+        with cols[rank - 1]:
+            st.markdown(
+                f"""
+                <div class="qs-skeleton-card {ranks.get(rank, '')}">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <div class="qs-skeleton-bone" style="height:12px;width:32%"></div>
+                    <div class="qs-skeleton-bone" style="height:18px;width:24%;border-radius:999px"></div>
+                  </div>
+                  <div style="margin:14px 0 10px;min-height:38px">
+                    <div class="qs-skeleton-bone" style="height:14px;width:82%;margin-bottom:6px"></div>
+                    <div class="qs-skeleton-bone" style="height:12px;width:55%"></div>
+                  </div>
+                  <div style="display:flex;align-items:baseline;gap:6px;margin:8px 0 4px">
+                    <div class="qs-skeleton-bone" style="height:28px;width:40%"></div>
+                    <div class="qs-skeleton-bone" style="height:12px;width:20%"></div>
+                  </div>
+                  <div class="score-bar-track" style="margin:4px 0 10px">
+                    <div class="qs-skeleton-bone" style="height:100%;width:100%"></div>
+                  </div>
+                  <div class="card-metrics">
+                    <div>
+                      <div class="qs-skeleton-bone" style="height:8px;width:60%;margin-bottom:4px"></div>
+                      <div class="qs-skeleton-bone" style="height:14px;width:75%"></div>
+                    </div>
+                    <div>
+                      <div class="qs-skeleton-bone" style="height:8px;width:60%;margin-bottom:4px"></div>
+                      <div class="qs-skeleton-bone" style="height:14px;width:75%"></div>
+                    </div>
+                    <div>
+                      <div class="qs-skeleton-bone" style="height:8px;width:60%;margin-bottom:4px"></div>
+                      <div class="qs-skeleton-bone" style="height:14px;width:75%"></div>
+                    </div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+
+def render_stock_screener_skeleton() -> None:
+    """Render skeleton placeholder matching the 4 macro KPI cards and screener board."""
+    cols = st.columns(4)
+    for col in cols:
+        with col:
+            st.markdown(
+                """
+                <div class="qs-skeleton-kpi">
+                  <div class="qs-skeleton-bone" style="height:10px;width:60%;margin-bottom:8px"></div>
+                  <div class="qs-skeleton-bone" style="height:24px;width:45%"></div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+    st.markdown('<div class="qs-skeleton-bone" style="height:160px;width:100%;margin-top:16px;border-radius:12px"></div>', unsafe_allow_html=True)
+
+
+render_skeleton_cards = render_podium_skeleton
+
+
+def _clean_scheme_name(name: str, max_chars: int = 42) -> str:
+    """Strip redundant mutual fund share class verbiage for crisp chart legends and tables."""
+    cleaned = (
+        str(name)
+        .replace(" - Direct Plan - Growth Option", "")
+        .replace(" - Direct Plan - Growth", "")
+        .replace(" - Direct Growth", "")
+        .replace(" Direct Growth", "")
+        .replace(" - Regular Plan - Growth", "")
+        .replace(" - Growth Option", "")
+        .replace(" - Growth", "")
+        .strip()
     )
-    axis_style = {"gridcolor": "rgba(255,255,255,.05)", "zerolinecolor": "rgba(255,255,255,.08)", "linecolor": "rgba(255,255,255,.08)"}
+    if len(cleaned) > max_chars:
+        return cleaned[: max_chars - 1] + "…"
+    return cleaned
+
+
+def apply_modern_plotly_theme(figure: go.Figure) -> go.Figure:
+    has_title = bool(figure.layout.title and getattr(figure.layout.title, "text", None))
+    has_legend = any(
+        getattr(trace, "showlegend", True) is not False and bool(getattr(trace, "name", None))
+        for trace in figure.data
+    ) and getattr(figure.layout, "showlegend", True) is not False
+
+    # Institutional 3-Tier Vertical Rhythm:
+    # Row 1 (y=0.98 container, xref=paper, x=0.0): Chart title aligned with data grid at ~10px canvas top
+    # Row 2 (y=1.02 paper, xref=paper, x=0.0): Horizontal legend sitting cleanly above plot area
+    # Row 3 (top_margin): Plot area & Y-axis top tick (starts at 92px with title+legend, or 60px with title only)
+    if has_title and has_legend:
+        top_margin = 92
+        title_y = 0.98
+    elif has_title:
+        top_margin = 60
+        title_y = 0.98
+    elif has_legend:
+        top_margin = 48
+        title_y = 0.98
+    else:
+        top_margin = 28
+        title_y = 0.98
+
+    layout_updates: dict[str, Any] = {
+        "transition": {"duration": 320, "easing": "cubic-in-out"},
+        "uirevision": "quantstar-keep-zoom",
+        "paper_bgcolor": "rgba(0,0,0,0)",
+        "plot_bgcolor": "rgba(17,24,39,.4)",
+        "font": {
+            "family": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+            "color": "#9CA3AF",
+            "size": 12,
+        },
+        "hovermode": "x unified",
+        "hoverlabel": {"bgcolor": "#1F2937", "bordercolor": "#374151", "font": {"color": "#F9FAFB"}},
+        "margin": {"l": 56, "r": 28, "t": top_margin, "b": 46},
+        "colorway": ["#10B981", "#22D3EE", "#F59E0B", "#F43F5E", "#818CF8", "#A3E635"],
+        "legend": {
+            "bgcolor": "rgba(0,0,0,0)",
+            "font": {"color": "#D1D5DB", "size": 11},
+            "orientation": "h",
+            "yanchor": "bottom",
+            "y": 1.02,
+            "xanchor": "left",
+            "x": 0.0,
+            "xref": "paper",
+        },
+    }
+    if has_title:
+        layout_updates["title"] = {
+            "text": figure.layout.title.text,
+            "xref": "paper",
+            "x": 0.0,
+            "yref": "container",
+            "y": title_y,
+            "xanchor": "left",
+            "yanchor": "top",
+            "font": {"size": 13, "color": "#F9FAFB"},
+        }
+
+    figure.update_layout(**layout_updates)
+    axis_style = {
+        "gridcolor": "rgba(255,255,255,.05)",
+        "zeroline": False,
+        "linecolor": "rgba(255,255,255,.08)",
+        "automargin": True,
+    }
     figure.update_xaxes(**axis_style)
     figure.update_yaxes(**axis_style)
     for trace in figure.data:
@@ -212,6 +758,58 @@ def apply_modern_plotly_theme(figure: go.Figure) -> go.Figure:
             line_style.update({"shape": "spline", "width": 2.5})
             trace.update(line=line_style)
     return figure
+
+
+def format_inr(
+    value: float,
+    precision: int = 2,
+    show_symbol: bool = True,
+    compact: bool = True,
+) -> str:
+    """Format currency following Indian numbering standards (₹Cr / ₹L / Indian comma grouping)."""
+    if value is None or not np.isfinite(value):
+        return "N/A"
+    sign = "-" if value < 0 else ""
+    abs_val = abs(value)
+    symbol = "₹" if show_symbol else ""
+
+    if compact:
+        if abs_val >= 10_000_000:
+            return f"{sign}{symbol}{abs_val / 10_000_000:.{precision}f} Cr"
+        if abs_val >= 100_000:
+            return f"{sign}{symbol}{abs_val / 100_000:.{precision}f} L"
+
+    int_part = int(abs_val)
+    dec_part = f"{abs_val - int_part:.{precision}f}"[1:] if precision > 0 else ""
+    s = str(int_part)
+    if len(s) > 3:
+        last_three = s[-3:]
+        rest = s[:-3]
+        groups = []
+        while len(rest) > 2:
+            groups.insert(0, rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            groups.insert(0, rest)
+        formatted_int = ",".join(groups) + "," + last_three
+    else:
+        formatted_int = s
+    return f"{sign}{symbol}{formatted_int}{dec_part}"
+
+
+def format_delta(
+    value: float,
+    suffix: str = "%",
+    precision: int = 2,
+) -> tuple[str, str]:
+    """Return formatted text with redundant directional indicator and semantic CSS class."""
+    if value is None or not np.isfinite(value):
+        return "N/A", "metric-pill-neutral"
+    if value > 0:
+        return f"▲ +{value:.{precision}f}{suffix}", "metric-pill-pos"
+    elif value < 0:
+        return f"▼ {value:.{precision}f}{suffix}", "metric-pill-neg"
+    return f"0.00{suffix}", "metric-pill-neutral"
 
 
 def _current_weights() -> dict[str, float]:
@@ -264,14 +862,17 @@ def _build_rated_pool(
     histories = {}
     warnings = []
 
+    parallel_results = fetch_schemes_parallel(peer_pool, lookback_years=lookback_years)
+
     for fund in peer_pool:
-        result = fetch_scheme_history(fund["scheme_code"], lookback_years)
+        code = int(fund["scheme_code"])
+        result = parallel_results.get(code) or fetch_scheme_history(code, lookback_years)
         history = result["history"]
         if result["error"]:
             warnings.append(f"{fund['scheme_name']}: {result['error']}")
             continue
 
-        histories[int(fund["scheme_code"])] = history
+        histories[code] = history
         first_date = history["date"].min()
         last_date = history["date"].max()
         years_available = (last_date - first_date).days / 365.25
@@ -284,7 +885,7 @@ def _build_rated_pool(
         metrics = calculate_fund_metrics(history["nav"], rf_rate=rf_rate)
         metrics.update(
             {
-                "scheme_code": int(fund["scheme_code"]),
+                "scheme_code": code,
                 "scheme_name": str(
                     result["meta"].get("scheme_name") or fund["scheme_name"]
                 ),
@@ -298,128 +899,206 @@ def _build_rated_pool(
     return pd.DataFrame(fund_metrics), histories, warnings
 
 
-@st.fragment
-def _render_pdf_tearsheet_export(
+def _render_pdf_popover_content(
     rated: pd.DataFrame,
     histories: dict[int, pd.DataFrame],
     weights: dict[str, float],
 ) -> None:
     if rated.empty:
+        st.caption("No rated funds available to export.")
         return
-    st.markdown("**Export Institutional Tear-Sheet (PDF)**")
-    row_by_code = {
-        int(row["scheme_code"]): row for _, row in rated.iterrows()
-    }
+    st.markdown("**1-Page Institutional Factsheet**")
+    row_by_code = {int(row["scheme_code"]): row for _, row in rated.iterrows()}
     fund_codes = list(row_by_code)
     selected_code = st.selectbox(
-        "Select Fund for Tear-Sheet Export",
+        "Select Fund",
         options=fund_codes,
         format_func=lambda code: str(row_by_code[code]["scheme_name"]),
-        key="tearsheet_fund_code",
+        key="popover_tearsheet_code",
     )
     selected_row = row_by_code[int(selected_code)]
     nav_history = histories.get(int(selected_code), pd.DataFrame(columns=["date", "nav"]))
-    try:
-        pdf_bytes = generate_fund_tearsheet_pdf(
-            fund_row=selected_row,
-            peer_df=rated,
-            nav_df=nav_history,
-            weights=weights,
-        )
+
+    # Weight signature to invalidate cached PDF if user modified weights
+    weight_sig = "_".join(f"{k}:{v:.1f}" for k, v in sorted(weights.items()))
+    pdf_key = f"pdf_blob_{int(selected_code)}_{weight_sig}"
+
+    if pdf_key not in st.session_state:
+        st.caption("Generate a 300-DPI institutional PDF with factor breakdown, NAV trajectories, and downside diagnostics.")
+        if st.button("Compile Tear-Sheet PDF", key="btn_compile_tearsheet", icon=":material/picture_as_pdf:", width="stretch"):
+            from pdf_generator import generate_fund_tearsheet_pdf
+            with st.spinner("Compiling institutional tear-sheet..."):
+                try:
+                    st.session_state[pdf_key] = generate_fund_tearsheet_pdf(
+                        fund_row=selected_row,
+                        peer_df=rated,
+                        nav_df=nav_history,
+                        weights=weights,
+                    )
+                    st.rerun()
+                except Exception as error:
+                    st.error(f"Generation error: {error}")
+    else:
+        pdf_bytes = st.session_state[pdf_key]
         scheme_code = int(selected_row["scheme_code"])
         date_str = pd.Timestamp.now().strftime("%Y%m%d")
         st.download_button(
-            label="⬇️ Download 1-Page PDF Tear-Sheet",
+            label="Download PDF Tear-Sheet",
             data=pdf_bytes,
             file_name=f"QuantStar_TearSheet_{scheme_code}_{date_str}.pdf",
             mime="application/pdf",
+            icon=":material/download:",
             width="stretch",
-            key="download_fund_tearsheet_pdf",
+            key="download_popover_pdf",
         )
-    except Exception as error:
-        st.error(f"Could not generate the tear-sheet: {error}")
+        if st.button("Re-compile", key="btn_recompile_tearsheet", icon=":material/refresh:", width="stretch"):
+            st.session_state.pop(pdf_key, None)
+            st.rerun()
 
 
-def _render_leaderboard(
-    rated: pd.DataFrame,
-    histories: dict[int, pd.DataFrame],
-    weights: dict[str, float],
-) -> None:
-    if rated.empty:
-        st.info("No funds with at least one year of usable history are available to rate.")
-        return
+def _render_methodology_popover_content() -> None:
+    """Render comprehensive educational tabs inside the Methodology header popover."""
+    st.markdown("**QuantStar Quantitative Framework**")
+    m_tab1, m_tab2, m_tab3, m_tab4 = st.tabs([
+        "Factor Model",
+        "Star Distribution",
+        "SEBI Stress Test",
+        "FY27 Tax Rules",
+    ])
+    with m_tab1:
+        st.markdown(
+            r"""
+            **5-Factor Peer-Relative Engine**
+            - **3Y Rolling Return**: Compounded annual growth rate evaluated continuously to eliminate endpoint sensitivity bias.
+            - **Sharpe Ratio**: Annualized excess return over risk-free rate ($R_f$) divided by annualized total volatility ($\sigma$).
+            - **Sortino Ratio**: Excess return divided by downside semi-variance (ignoring upside volatility).
+            - **Drawdown Protection**: Normalized inverse of maximum peak-to-trough decline over the lookback horizon.
+            - **Expense Ratio (TER)**: Inverse scoring rewarding low AMC overhead drag.
+            
+            *Normalization*: Raw metrics are winsorized at 5th/95th percentiles to eliminate extreme outliers and Min-Max rescaled to $[0, 100]$.
+            """
+        )
+    with m_tab2:
+        st.markdown(
+            """
+            **Institutional Bell-Curve Star Cutoffs**
+            - **5 Stars (★★★★★)**: Top **10.0%** of peer composite scores.
+            - **4 Stars (★★★★☆)**: Next **22.5%** of peer composite scores.
+            - **3 Stars (★★★☆☆)**: Middle **35.0%** of peer composite scores.
+            - **2 Stars (★★☆☆☆)**: Next **22.5%** of peer composite scores.
+            - **1 Star  (★☆☆☆☆)**: Bottom **10.0%** of peer composite scores.
+            """
+        )
+    with m_tab3:
+        st.markdown(
+            """
+            **SEBI / AMFI Liquidity Stress Testing**
+            - Models estimated trading days required to liquidate 25% and 50% of fund portfolio without exceeding 10% average daily trading volume.
+            - **Penalty Deduction**: If 50% liquidation exceeds the threshold (default: 10 days), a linear illiquidity deduction up to 15 composite points is applied to final star ratings.
+            """
+        )
+    with m_tab4:
+        st.markdown(
+            r"""
+            **Indian FY 2026–27 Capital Gains Framework**
+            - **STCG (Holding $\le$ 365 Days)**: Taxed at **20.0%** flat + 4% health & education cess (Effective: **20.8%**).
+            - **LTCG (Holding > 365 Days)**: Taxed at **12.5%** flat above ₹1.25 Lakh annual exemption bucket + 4% cess (Effective: **13.0%**).
+            - **FIFO Allocation**: Exact trading-day first-in, first-out lot liquidation with AMC exit load deduction.
+            """
+        )
 
+
+def _render_podium_cards(rated: pd.DataFrame) -> None:
     st.markdown('<p class="section-kicker">Peer podium</p>', unsafe_allow_html=True)
     podium_columns = st.columns(3)
     rank_styles = {1: "rank-1", 2: "rank-2", 3: "rank-3"}
-    medals = {1: "01 · GOLD", 2: "02 · SILVER", 3: "03 · BRONZE"}
+    medal_colors = {1: "#F59E0B", 2: "#CBD5E1", 3: "#D97706"}
+    medal_labels = {1: "01 · GOLD", 2: "02 · SILVER", 3: "03 · BRONZE"}
     for rank, (_, fund) in enumerate(rated.head(3).iterrows(), start=1):
         rolling_return = fund.get("rolling_return")
         sharpe = fund.get("sharpe")
         drawdown = fund.get("max_drawdown")
-        values = {
-            "return": "N/A" if pd.isna(rolling_return) else f"{rolling_return:.2f}%",
-            "sharpe": "N/A" if pd.isna(sharpe) else f"{sharpe:.2f}",
-            "drawdown": "N/A" if pd.isna(drawdown) else f"-{drawdown:.2f}%",
-        }
+        
+        if pd.notna(rolling_return):
+            ret_val = float(rolling_return)
+            ret_str, ret_cls = format_delta(ret_val, suffix="%", precision=2)
+        else:
+            ret_str, ret_cls = "N/A", "metric-pill-neutral"
+            
+        sharpe_str = f"{float(sharpe):.2f}" if pd.notna(sharpe) else "N/A"
+        dd_str = f"▼ -{float(drawdown):.2f}%" if pd.notna(drawdown) else "N/A"
+
+        score_val = float(fund.get("composite_score", 50.0))
+        star_val = int(fund.get("star_rating", 3))
         card = f"""
-        <div class="glass-card podium-card {rank_styles[rank]}">
-          <div class="podium-top"><span class="rank-medal">{medals[rank]}</span><span class="star-badge">{html.escape(str(fund['star_display']))}</span></div>
+        <div class="glass-card podium-card {rank_styles[rank]} qs-card-stagger-{rank}">
+          <div class="podium-top">
+            <span class="rank-medal" style="display:inline-flex;align-items:center;gap:6px;color:{medal_colors[rank]}">
+              {render_icon("trophy" if rank == 1 else "medal", size=15, color=medal_colors[rank])}
+              <span>{medal_labels[rank]}</span>
+            </span>
+            <span class="star-badge" style="background:transparent;border:0;padding:0">{render_star_svgs(star_val, size=13)}</span>
+          </div>
           <div class="fund-title">{html.escape(str(fund['scheme_name']))}</div>
-          <div class="score-line"><span class="score-value">{fund['composite_score']:.1f}</span><span class="score-max">/ 100</span></div>
+          <div class="score-line"><span class="score-value">{score_val:.1f}</span><span class="score-max">/ 100</span></div>
+          <div class="score-bar-track"><div class="score-bar-fill" style="width:{score_val:.1f}%"></div></div>
           <div class="card-metrics">
-            <div><span class="mini-label">3Y ROLLING CAGR</span><span class="mini-value metric-pill-pos">{values['return']}</span></div>
-            <div><span class="mini-label">SHARPE RATIO</span><span class="mini-value metric-pill-cyan">{values['sharpe']}</span></div>
-            <div><span class="mini-label">MAX DRAWDOWN</span><span class="mini-value metric-pill-neg">{values['drawdown']}</span></div>
+            <div><span class="mini-label">3Y ROLLING CAGR</span><span class="mini-value {ret_cls}">{ret_str}</span></div>
+            <div><span class="mini-label">SHARPE RATIO</span><span class="mini-value metric-pill-cyan">{sharpe_str}</span></div>
+            <div><span class="mini-label">MAX DRAWDOWN</span><span class="mini-value metric-pill-neg">{dd_str}</span></div>
           </div>
         </div>
         """
         with podium_columns[rank - 1]:
             st.markdown(card, unsafe_allow_html=True)
 
-    _render_pdf_tearsheet_export(rated, histories, weights)
-
-    st.markdown('<p class="section-kicker" style="margin-top:26px">Live peer ratings</p>', unsafe_allow_html=True)
-    display = rated[
-        ["scheme_name", "star_display", "composite_score", "rolling_return", "sharpe", "sortino", "max_drawdown", "expense_ratio"]
-    ].rename(columns={
-        "scheme_name": "Fund Name",
-        "star_display": "Rating",
-        "composite_score": "Composite Score",
-        "rolling_return": "3Y Rolling Return",
-        "sharpe": "Sharpe Ratio",
-        "sortino": "Sortino Ratio",
-        "max_drawdown": "Max Drawdown",
-        "expense_ratio": "Expense Ratio",
-    })
-    display["Max Drawdown"] = -display["Max Drawdown"]
-    st.dataframe(
-        display,
-        width="stretch",
-        hide_index=True,
-        column_config={
-            "Composite Score": st.column_config.ProgressColumn(
-                "Composite Score", min_value=0, max_value=100, format="%.1f / 100"
-            ),
-            "Rating": st.column_config.TextColumn("Rating", width="small"),
-            "3Y Rolling Return": st.column_config.NumberColumn(format="%.2f %%"),
-            "Sharpe Ratio": st.column_config.NumberColumn(format="%.2f"),
-            "Sortino Ratio": st.column_config.NumberColumn(format="%.2f"),
-            "Max Drawdown": st.column_config.NumberColumn(format="%.2f %%"),
-            "Expense Ratio": st.column_config.NumberColumn(format="%.2f %%"),
-        },
-    )
-
 
 def _render_search_and_pool() -> None:
-    st.subheader("Search Indian mutual funds")
+    st.markdown(
+        """
+        <div class="workspace-header">
+          <div>
+            <h2 class="workspace-title">AMFI Directory &amp; Peer Group Manager</h2>
+            <p class="workspace-subtitle">Search live AMFI / MFAPI universe, configure expense ratios, and curate custom peer groups for relative rating.</p>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    
+    pool = st.session_state.get("peer_pool", [])
+    mean_ter = float(pd.DataFrame(pool)["expense_ratio"].mean()) if pool else 0.0
+    lookback = st.session_state.get("lookback_years", 5)
+    
+    k1, k2, k3 = st.columns(3)
+    with k1:
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-1"><div class="stock-kpi-title">Active Universe</div>
+            <div class="stock-kpi-val" style="color:#F9FAFB">{len(pool)} <span style="font-size:0.8rem;color:#9CA3AF">Schemes</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with k2:
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-2"><div class="stock-kpi-title">Mean Expense Ratio</div>
+            <div class="stock-kpi-val" style="color:#22D3EE">{mean_ter:.2f}% <span style="font-size:0.8rem;color:#9CA3AF">TER</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with k3:
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-3"><div class="stock-kpi-title">Lookback Span</div>
+            <div class="stock-kpi-val" style="color:#10B981">{lookback} <span style="font-size:0.8rem;color:#9CA3AF">Years</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+
+    st.markdown('<p class="section-kicker" style="margin-top:24px">Live AMFI Directory Search</p>', unsafe_allow_html=True)
     with st.form("scheme_search_form"):
         query = st.text_input(
-            "Fund or scheme name",
-            placeholder="e.g. Nifty 50 Index Fund",
+            "Search Indian Mutual Funds",
+            placeholder="e.g. Nifty 50, Parag Parikh, HDFC Flexi Cap...",
             key="search_query",
+            help="Query live AMFI master registry via MFAPI to find valid scheme codes.",
         )
-        search_submitted = st.form_submit_button("Search MFAPI")
+        search_submitted = st.form_submit_button("Search AMFI / MFAPI")
 
     if search_submitted:
         try:
@@ -430,20 +1109,8 @@ def _render_search_and_pool() -> None:
             st.session_state["search_error"] = str(error)
 
     if st.session_state["search_error"]:
-        if st.button("Retry search", key="retry_scheme_search"):
-            try:
-                st.session_state["search_results"] = search_schemes(
-                    st.session_state["search_query"]
-                )
-                st.session_state["search_error"] = None
-            except Exception as error:
-                st.session_state["search_results"] = []
-                st.session_state["search_error"] = str(error)
-        if st.session_state["search_error"]:
-            st.warning(
-                "MFAPI is temporarily unavailable or slow. Retry the search in a moment."
-            )
-            st.caption(st.session_state["search_error"])
+        st.warning("MFAPI search returned a temporary error. Try again shortly.")
+        st.caption(st.session_state["search_error"])
 
     results = st.session_state["search_results"]
     if results:
@@ -455,7 +1122,8 @@ def _render_search_and_pool() -> None:
                 format_func=lambda code: f"{choices[code]['scheme_name']} ({code})",
             )
             expense_ratio = st.number_input(
-                "Expense Ratio (%)", min_value=0.0, max_value=20.0, value=0.5, step=0.05
+                "Expense Ratio (%)", min_value=0.0, max_value=20.0, value=0.5, step=0.05,
+                help="Total annual expense ratio (TER) for this fund.",
             )
             add_submitted = st.form_submit_button("Add to comparison pool")
         if add_submitted:
@@ -474,11 +1142,12 @@ def _render_search_and_pool() -> None:
                     }
                 )
                 st.session_state["pool_editor_version"] += 1
+                st.toast(f"Added {selected['scheme_name']} to comparison pool.", icon=":material/check_circle:")
                 st.success(f"Added {selected['scheme_name']} to the pool.")
     elif search_submitted and not st.session_state["search_error"]:
-        st.info("No schemes matched that search.")
+        st.info("No schemes matched that search query.")
 
-    st.subheader("Active comparison pool")
+    st.markdown('<p class="section-kicker" style="margin-top:24px">Active Comparison Pool</p>', unsafe_allow_html=True)
     if not st.session_state["peer_pool"]:
         st.info("The pool is empty. Search for a scheme above to add one.")
         return
@@ -493,11 +1162,12 @@ def _render_search_and_pool() -> None:
         width="stretch",
         column_config={
             "scheme_code": st.column_config.NumberColumn(
-                "Scheme Code", disabled=True, format="%d"
+                "Scheme Code", disabled=True, format="%d", help="AMFI numerical scheme code."
             ),
-            "scheme_name": st.column_config.TextColumn("Fund Name", disabled=True),
+            "scheme_name": st.column_config.TextColumn("Fund Name", disabled=True, help="Official mutual fund scheme title."),
             "expense_ratio": st.column_config.NumberColumn(
-                "Expense Ratio (%)", min_value=0.0, max_value=20.0, step=0.01
+                "Expense Ratio (%)", min_value=0.0, max_value=20.0, step=0.01, format="%.2f %%",
+                help="Adjustable TER (Total Expense Ratio) deducted by the AMC.",
             ),
         },
     )
@@ -550,7 +1220,7 @@ def _render_efficiency_frontier(rated: pd.DataFrame) -> None:
         yaxis_title="3Y Rolling Return (%)",
         height=470,
     )
-    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch")
+    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch", config=PLOTLY_CONFIG)
 
 
 def _render_radar_chart(rated: pd.DataFrame) -> None:
@@ -600,13 +1270,14 @@ def _render_radar_chart(rated: pd.DataFrame) -> None:
     figure.update_layout(
         title="Multi-factor normalized profile",
         polar={
+            "domain": {"y": [0.03, 0.86]},
             "bgcolor": "rgba(17,24,39,.4)",
             "radialaxis": {"visible": True, "range": [0, 100], "gridcolor": "rgba(255,255,255,.08)", "tickfont": {"color": "#9CA3AF"}},
             "angularaxis": {"gridcolor": "rgba(255,255,255,.08)", "linecolor": "rgba(255,255,255,.10)", "tickfont": {"color": "#D1D5DB"}},
         },
         height=500,
     )
-    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch")
+    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch", config=PLOTLY_CONFIG)
 
 
 def _render_growth_chart(
@@ -616,6 +1287,7 @@ def _render_growth_chart(
         "Starting lump sum (₹)",
         min_value=1_000,
         max_value=1_000_000,
+        value=10_000,
         step=5_000,
         key="growth_initial_amount",
     )
@@ -625,20 +1297,22 @@ def _render_growth_chart(
         history = histories.get(int(fund["scheme_code"]))
         if history is None or history.empty:
             continue
-        values = history["nav"] / history["nav"].iloc[0] * initial_amount
-        final_corpus = float(values.iloc[-1])
+        chart_history = downsample_series(history, max_points=300)
+        values = chart_history["nav"] / history["nav"].iloc[0] * initial_amount
+        final_corpus = float(history["nav"].iloc[-1] / history["nav"].iloc[0] * initial_amount)
         color = colors[index % len(colors)]
+        clean_name = _clean_scheme_name(fund["scheme_name"], max_chars=24)
         figure.add_trace(
             go.Scatter(
-                x=history["date"],
+                x=chart_history["date"],
                 y=values,
                 mode="lines",
-                name=f"{fund['scheme_name']} · ₹{final_corpus:,.0f}",
+                name=clean_name,
                 line={"color": color, "width": 2.5, "shape": "spline"},
                 customdata=np.full(len(values), final_corpus),
                 hovertemplate=(
-                    "%{x|%d %b %Y}<br>Value ₹%{y:,.0f}"
-                    "<br>Final corpus ₹%{customdata:,.0f}<extra>%{fullData.name}</extra>"
+                    f"<b>{clean_name}</b><br>%{{x|%d %b %Y}}<br>Value: ₹%{{y:,.0f}}"
+                    "<br>Final corpus: ₹%{customdata:,.0f}<extra></extra>"
                 ),
             )
         )
@@ -656,13 +1330,17 @@ def _render_growth_chart(
                 "bgcolor": "#111827",
                 "activecolor": "#065F46",
                 "font": {"color": "#D1D5DB"},
+                "x": 1.0,
+                "xanchor": "right",
+                "y": 1.15,
+                "yanchor": "bottom",
             },
-            "rangeslider": {"visible": True, "bgcolor": "rgba(17,24,39,.65)"},
+            "rangeslider": {"visible": False},
         },
         yaxis_title="Corpus value (₹)",
         height=480,
     )
-    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch")
+    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch", config=PLOTLY_CONFIG)
 
 
 def _render_drawdown_chart(
@@ -674,15 +1352,17 @@ def _render_drawdown_chart(
         history = histories.get(int(fund["scheme_code"]))
         if history is None or history.empty:
             continue
-        drawdown = (history["nav"] / history["nav"].cummax() - 1) * 100
+        chart_history = downsample_series(history, max_points=300)
+        drawdown = (chart_history["nav"] / chart_history["nav"].cummax() - 1) * 100
         color = colors[index % len(colors)]
         rgb = tuple(int(color[offset:offset + 2], 16) for offset in (1, 3, 5))
+        clean_name = _clean_scheme_name(fund["scheme_name"], max_chars=36)
         figure.add_trace(
             go.Scatter(
-                x=history["date"],
+                x=chart_history["date"],
                 y=drawdown,
                 mode="lines",
-                name=fund["scheme_name"],
+                name=clean_name,
                 line={"color": color, "width": 2, "shape": "spline"},
                 fill="tozeroy",
                 fillcolor=f"rgba({rgb[0]},{rgb[1]},{rgb[2]},.10)",
@@ -695,7 +1375,7 @@ def _render_drawdown_chart(
         yaxis_title="Peak-to-trough drawdown (%)",
         height=450,
     )
-    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch")
+    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch", config=PLOTLY_CONFIG)
 
 
 def _reset_weights() -> None:
@@ -731,7 +1411,7 @@ def _render_weight_allocation(weights: dict[str, float]) -> None:
     )
     figure.update_xaxes(range=[0, 100], visible=False, fixedrange=True)
     figure.update_yaxes(visible=False, fixedrange=True)
-    st.plotly_chart(figure, width="stretch", config={"displayModeBar": False})
+    st.plotly_chart(figure, width="stretch", config=PLOTLY_CONFIG)
     st.caption(" · ".join(
         f"{WEIGHT_LABELS[metric].replace('3Y ', '')}: {share:.0%}"
         for metric, share in weights.items()
@@ -739,7 +1419,7 @@ def _render_weight_allocation(weights: dict[str, float]) -> None:
 
 
 def _format_lakh(value: float) -> str:
-    return f"₹{value / 100_000:,.2f} L"
+    return format_inr(value, precision=2)
 
 
 def _format_xirr(value: float) -> str:
@@ -751,13 +1431,25 @@ def _load_simulator_history(scheme_code: int, years: int) -> tuple[pd.DataFrame,
     return result["history"], result["error"]
 
 
-def _sip_summary_card(title: str, main: str, detail: str, accent: str, badge: str = "") -> str:
+def _sip_summary_card(
+    title: str,
+    main: str,
+    detail: str,
+    accent: str,
+    badge: str = "",
+    stagger_idx: int = 1,
+    icon_name: str = "wallet",
+) -> str:
+    badge_cls = "cyan" if "22d3ee" in accent.lower() or "34d399" in accent.lower() else ("rose" if "fda4af" in accent.lower() or "f43f5e" in accent.lower() else "slate")
     return f"""
-    <div class="glass-card summary-card">
-      <div class="summary-heading">{html.escape(title)}</div>
-      <div class="summary-main" style="color:{accent}">{html.escape(main)}</div>
-      <div class="summary-detail">{html.escape(detail)}</div>
-      {f'<div class="ter-badge">{html.escape(badge)}</div>' if badge else ''}
+    <div class="glass-card summary-card qs-card-stagger-{stagger_idx}" style="min-height:160px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+        <div class="stock-kpi-title" style="margin:0">{html.escape(title)}</div>
+        <span class="qs-icon-badge {badge_cls}">{render_icon(icon_name, size=14, color=accent)}</span>
+      </div>
+      <div class="summary-main" style="color:{accent};font-size:1.6rem;font-weight:800;line-height:1;margin:8px 0;font-variant-numeric:tabular-nums">{html.escape(main)}</div>
+      <div style="color:#9ca3af;font-size:0.75rem">{html.escape(detail)}</div>
+      {f'<div style="margin-top:8px;font-size:0.7rem;color:#6ee7b7">{html.escape(badge)}</div>' if badge else ''}
     </div>
     """
 
@@ -769,11 +1461,12 @@ def _render_sip_wealth_chart(
     palette = ["#10B981", "#22D3EE"]
     first_trajectory = next((frame for _, frame in trajectories if not frame.empty), None)
     if first_trajectory is not None:
+        downsampled_first = downsample_series(first_trajectory, max_points=300)
         figure.add_trace(
             go.Scatter(
-                x=first_trajectory["date"],
-                y=first_trajectory["total_invested"],
-                name="Cumulative invested capital",
+                x=downsampled_first["date"],
+                y=downsampled_first["total_invested"],
+                name="Invested Principal",
                 mode="lines",
                 line={"color": "#94A3B8", "width": 2, "dash": "dash"},
                 hovertemplate="%{x|%d %b %Y}<br>Invested ₹%{y:,.0f}<extra></extra>",
@@ -782,12 +1475,14 @@ def _render_sip_wealth_chart(
     for index, (name, trajectory) in enumerate(trajectories):
         if trajectory.empty:
             continue
+        downsampled_traj = downsample_series(trajectory, max_points=300)
         color = palette[index % len(palette)]
+        clean_name = _clean_scheme_name(name, max_chars=34)
         figure.add_trace(
             go.Scatter(
-                x=trajectory["date"],
-                y=trajectory["market_value"],
-                name=f"{name} · gross value",
+                x=downsampled_traj["date"],
+                y=downsampled_traj["market_value"],
+                name=f"{clean_name} (Gross)",
                 mode="lines",
                 line={"color": color, "width": 2.8, "shape": "spline"},
                 fill="tozeroy",
@@ -796,7 +1491,7 @@ def _render_sip_wealth_chart(
             )
         )
     figure.update_layout(title="SIP wealth compounding", xaxis_title="Date", yaxis_title="Portfolio value (₹)", height=420)
-    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch")
+    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch", config=PLOTLY_CONFIG)
 
 
 def _render_post_tax_waterfall(post_tax: dict[str, Any]) -> None:
@@ -827,11 +1522,12 @@ def _render_post_tax_waterfall(post_tax: dict[str, Any]) -> None:
         )
     )
     figure.update_layout(title="Post-tax take-home waterfall", yaxis_title="Amount (₹)", height=400)
-    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch")
+    st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch", config=PLOTLY_CONFIG)
 
 
 @st.fragment
 def _render_sip_simulator(peer_pool: list[dict[str, Any]]) -> None:
+    from simulators import calculate_post_tax_takehome, simulate_sip
     st.markdown('<p class="section-kicker">SIP · step-up · redemption friction</p>', unsafe_allow_html=True)
     if not peer_pool:
         st.info("Add a fund to the peer pool before running the SIP simulator.")
@@ -908,11 +1604,13 @@ def _render_sip_simulator(peer_pool: list[dict[str, Any]]) -> None:
     units_text = f"{summary['total_units']:,.3f} units"
     friction = post_tax["total_exit_load"] + post_tax["total_tax_payable"]
     summary_columns = st.columns(4)
+    pre_xirr_str = f"▲ +{summary['pre_tax_xirr']*100:.2f}% pre-tax XIRR" if np.isfinite(summary["pre_tax_xirr"]) else "N/A pre-tax XIRR"
+    post_xirr_str = f"▲ +{post_tax['post_tax_xirr']*100:.2f}% post-tax XIRR" if np.isfinite(post_tax["post_tax_xirr"]) else "N/A post-tax XIRR"
     cards = [
-        _sip_summary_card("Total invested principal", _format_lakh(summary["total_invested"]), units_text, "#F9FAFB"),
-        _sip_summary_card("Pre-tax corpus", _format_lakh(summary["gross_corpus"]), f"{_format_xirr(summary['pre_tax_xirr'])} pre-tax XIRR", "#34D399"),
-        _sip_summary_card("Total friction drag", _format_lakh(friction), f"Exit load + tax incl. ₹{post_tax['cess']:,.0f} cess", "#FDA4AF", f"Est. TER drag ₹{post_tax['estimated_ter_drag']:,.0f}"),
-        _sip_summary_card("Net take-home", _format_lakh(post_tax["net_take_home_corpus"]), f"{_format_xirr(post_tax['post_tax_xirr'])} post-tax XIRR", "#34D399"),
+        _sip_summary_card("Total invested principal", _format_lakh(summary["total_invested"]), units_text, "#F9FAFB", stagger_idx=1, icon_name="wallet"),
+        _sip_summary_card("Pre-tax corpus", _format_lakh(summary["gross_corpus"]), pre_xirr_str, "#34D399", stagger_idx=2, icon_name="trending_up"),
+        _sip_summary_card("Total friction drag", _format_lakh(friction), f"Exit load + tax incl. {format_inr(post_tax['cess'], compact=False)} cess", "#FDA4AF", badge=f"Est. TER drag {format_inr(post_tax['estimated_ter_drag'], compact=False)}", stagger_idx=3, icon_name="percent"),
+        _sip_summary_card("Net take-home", _format_lakh(post_tax["net_take_home_corpus"]), post_xirr_str, "#34D399", stagger_idx=4, icon_name="receipt"),
     ]
     for column, card in zip(summary_columns, cards):
         with column:
@@ -933,7 +1631,7 @@ def _render_sip_simulator(peer_pool: list[dict[str, Any]]) -> None:
     with waterfall_column:
         _render_post_tax_waterfall(post_tax)
 
-    with st.expander("FIFO installment ledger", expanded=False):
+    with st.expander(f"FIFO installment ledger ({len(post_tax['ledger'])} lots)", expanded=False, icon=":material/receipt_long:"):
         ledger = post_tax["ledger"].copy()
         ledger["holding_class"] = ledger["gain_type"]
         ledger_display = ledger[
@@ -974,18 +1672,23 @@ def _render_sip_simulator(peer_pool: list[dict[str, Any]]) -> None:
 def _render_star_trap_backtester(
     peer_pool: list[dict[str, Any]], weights: dict[str, float], rf_rate: float
 ) -> None:
+    from simulators import run_star_trap_backtest
     st.markdown('<p class="section-kicker">Three-year historical time split · no look-ahead</p>', unsafe_allow_html=True)
     if not peer_pool:
         st.info("Add funds to the active peer pool to run the historical backtest.")
         return
     histories: dict[int, pd.DataFrame] = {}
     load_errors = []
+    parallel_histories = fetch_schemes_parallel(peer_pool, lookback_years=10)
     for fund in peer_pool:
-        history, error = _load_simulator_history(int(fund["scheme_code"]), 10)
+        code = int(fund["scheme_code"])
+        res = parallel_histories.get(code)
+        history = res["history"] if res else pd.DataFrame()
+        error = res["error"] if res else "No NAV history."
         if error or history.empty:
             load_errors.append(f"{fund['scheme_name']}: {error or 'No NAV history.'}")
         else:
-            histories[int(fund["scheme_code"])] = history
+            histories[code] = history
     result = run_star_trap_backtest(histories, peer_pool, weights, rf_rate=rf_rate)
     for message in load_errors:
         st.warning(message)
@@ -993,7 +1696,19 @@ def _render_star_trap_backtester(
         st.info("Excluded for less than six years of usable history: " + ", ".join(result["excluded"]))
     results = result["results"]
     if results.empty:
-        st.warning("At least six years of NAV history is required for a valid split backtest.")
+        st.markdown(
+            """
+            <div class="empty-state-card">
+              <div class="empty-state-title">Insufficient Historical NAV Depth</div>
+              <div class="empty-state-desc">
+                The Star Trap backtester enforces a strict 6-year non-overlapping window: 
+                <strong>3 years in-sample</strong> to simulate historical star ratings without look-ahead bias, 
+                and <strong>3 subsequent years out-of-sample</strong> to measure actual forward performance.
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
         return
 
     summary = result["summary"]
@@ -1043,56 +1758,44 @@ def _render_star_trap_backtester(
         fillcolor="rgba(244,63,94,.10)", line={"width": 0}, layer="below",
     )
     status_colors = {
-        "⚠️ Star Trap": "#F43F5E",
-        "✅ Consistent Compounder": "#10B981",
-        "🚀 Rising Star": "#22D3EE",
-        "➖ Neutral": "#9CA3AF",
+        "▼ Star Trap": "#F43F5E",
+        "▲ Consistent Compounder": "#10B981",
+        "▲ Rising Star": "#22D3EE",
+        "— Neutral": "#9CA3AF",
     }
     for status, group in results.groupby("status"):
+        clean_names = [_clean_scheme_name(s, max_chars=24) for s in group["scheme_name"]]
         score_fig.add_trace(
             go.Scatter(
                 x=group["past_composite_score"],
                 y=group["forward_3y_cagr"],
-                mode="markers+text",
-                text=group["scheme_name"].str.slice(0, 16),
-                textposition="top center",
+                mode="markers",
+                customdata=clean_names,
                 name=status,
-                marker={"size": 13, "color": status_colors.get(status, "#9CA3AF"), "line": {"color": "rgba(255,255,255,.7)", "width": 1}},
-                hovertemplate="%{text}<br>Past score %{x:.1f}<br>Forward CAGR %{y:.2f}%<extra>%{fullData.name}</extra>",
+                marker={"size": 13, "color": status_colors.get(status, "#9CA3AF"), "line": {"color": "rgba(255,255,255,.7)", "width": 1.2}},
+                hovertemplate="<b>%{customdata}</b><br>Past score: %{x:.1f}<br>Forward CAGR: %{y:.2f}%<extra>%{fullData.name}</extra>",
             )
         )
     score_fig.add_vline(x=65, line_dash="dash", line_color="rgba(156,163,175,.55)")
     score_fig.add_hline(y=median_forward, line_dash="dash", line_color="rgba(156,163,175,.55)")
     score_fig.update_layout(
-        title="In-sample score vs. forward CAGR · Star Trap Zone shaded",
+        title="In-Sample Composite Score vs. Subsequent 3Y CAGR",
         xaxis={"title": "Composite score 3Y ago", "range": [score_min, score_max + 5]},
         yaxis={"title": "Actual subsequent 3Y CAGR (%)", "range": [min(forward_min - 2, median_forward - 2), max(forward_max + 2, median_forward + 2)]},
         height=480,
     )
-    st.plotly_chart(apply_modern_plotly_theme(score_fig), width="stretch")
+    st.plotly_chart(apply_modern_plotly_theme(score_fig), width="stretch", config=PLOTLY_CONFIG)
 
     migration = go.Figure()
-    migration.add_trace(go.Bar(x=results["scheme_name"], y=results["in_sample_cagr"], name="In-sample 3Y CAGR", marker_color="#818CF8"))
-    migration.add_trace(go.Bar(x=results["scheme_name"], y=results["forward_3y_cagr"], name="Forward 3Y CAGR", marker_color="#10B981"))
+    clean_migration_names = [_clean_scheme_name(s, max_chars=24) for s in results["scheme_name"]]
+    migration.add_trace(go.Bar(x=clean_migration_names, y=results["in_sample_cagr"], name="In-sample 3Y CAGR", marker_color="#818CF8"))
+    migration.add_trace(go.Bar(x=clean_migration_names, y=results["forward_3y_cagr"], name="Forward 3Y CAGR", marker_color="#10B981"))
     migration.update_layout(title="Three-year return migration", barmode="group", xaxis_title="Fund", yaxis_title="CAGR (%)", height=450)
-    st.plotly_chart(apply_modern_plotly_theme(migration), width="stretch")
-
-
-def _render_investor_simulators(peer_pool: list[dict[str, Any]], weights: dict[str, float], rf_rate: float) -> None:
-    selected_view = st.segmented_control(
-        "Simulator view",
-        ["SIP & post-tax take-home", "Historical Star Trap backtest"],
-        default="SIP & post-tax take-home",
-        key="investor_simulator_view",
-        width="stretch",
-    )
-    if selected_view == "Historical Star Trap backtest":
-        _render_star_trap_backtester(peer_pool, weights, rf_rate)
-    else:
-        _render_sip_simulator(peer_pool)
+    st.plotly_chart(apply_modern_plotly_theme(migration), width="stretch", config=PLOTLY_CONFIG)
 
 
 def _sync_regulatory_peer_data(peer_pool: list[dict[str, Any]]) -> None:
+    from regulatory_intelligence import default_holdings_for_peer_pool, default_liquidity_metadata
     defaults = default_liquidity_metadata(peer_pool)
     current = st.session_state.get("regulatory_liquidity_metadata")
     current = current.copy() if isinstance(current, pd.DataFrame) else pd.DataFrame()
@@ -1122,6 +1825,7 @@ def _sync_regulatory_peer_data(peer_pool: list[dict[str, Any]]) -> None:
 
 
 def _render_liquidity_monitor(peer_pool: list[dict[str, Any]], rated: pd.DataFrame) -> None:
+    from regulatory_intelligence import compute_sebi_liquidity_scores
     st.markdown('<p class="section-kicker">SEBI/AMFI liquidity stress monitor</p>', unsafe_allow_html=True)
     st.caption("Seed values are illustrative estimates for exploration, not official fund disclosures. Replace with each AMC's published stress-test data.")
     control_columns = st.columns([1.5, 1, 1])
@@ -1148,7 +1852,7 @@ def _render_liquidity_monitor(peer_pool: list[dict[str, Any]], rated: pd.DataFra
             key="regulatory_penalty_max",
         )
 
-    with st.expander("Edit liquidity stress-test metadata", expanded=False):
+    with st.expander("Edit liquidity stress-test metadata", expanded=False, icon=":material/tune:"):
         editor_frame = st.session_state["regulatory_liquidity_metadata"].copy()
         edited = st.data_editor(
             editor_frame,
@@ -1178,6 +1882,40 @@ def _render_liquidity_monitor(peer_pool: list[dict[str, Any]], rated: pd.DataFra
     if scored.empty:
         st.info("Enter liquidation-day estimates for at least one fund.")
         return
+
+    avg_score = float(scored["liquidity_score"].mean()) if not scored.empty else 0.0
+    med_days = float(scored["days_to_liquidate_50pct"].median()) if not scored.empty else 0.0
+    thresh = float(st.session_state["regulatory_penalty_threshold"])
+    penalty_active = bool(st.session_state.get("regulatory_apply_penalty"))
+    
+    k1, k2, k3, k4 = st.columns(4)
+    with k1:
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-1"><div class="stock-kpi-title">Peer Liquidity Health</div>
+            <div class="stock-kpi-val" style="color:{'#34D399' if avg_score >= 60 else '#F59E0B'}">{avg_score:.1f} <span style="font-size:0.75rem;color:#9CA3AF">/ 100</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with k2:
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-2"><div class="stock-kpi-title">Median 50% Liquidation</div>
+            <div class="stock-kpi-val" style="color:{'#34D399' if med_days <= thresh else '#FDA4AF'}">{med_days:.1f} <span style="font-size:0.75rem;color:#9CA3AF">Days</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with k3:
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-3"><div class="stock-kpi-title">Penalty Threshold</div>
+            <div class="stock-kpi-val" style="color:#22D3EE">{thresh:.1f} <span style="font-size:0.75rem;color:#9CA3AF">Days Max</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with k4:
+        status_label = "ACTIVE" if penalty_active else "OFF"
+        status_color = "#34D399" if penalty_active else "#9CA3AF"
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-4"><div class="stock-kpi-title">SEBI Penalty Status</div>
+            <div class="stock-kpi-val" style="color:{status_color}">{status_label} <span style="font-size:0.75rem;color:#9CA3AF">{"-15 pts max" if penalty_active else "Unadjusted"}</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+
     if st.session_state["regulatory_apply_penalty"] and not rated.empty:
         st.caption(f"Global ratings apply a liquidity deduction capped at {st.session_state['regulatory_penalty_max']:.0f} composite points.")
         if "illiquidity_penalty" in rated:
@@ -1196,39 +1934,48 @@ def _render_liquidity_monitor(peer_pool: list[dict[str, Any]], rated: pd.DataFra
         width="stretch",
         hide_index=True,
         column_config={
-            "Liquidity Score": st.column_config.ProgressColumn("Liquidity Score", min_value=0, max_value=100, format="%.1f"),
-            "AUM (₹ Cr)": st.column_config.NumberColumn(format="%.0f"),
-            "Days · 25%": st.column_config.NumberColumn(format="%.1f days"),
-            "Days · 50%": st.column_config.NumberColumn(format="%.1f days"),
+            "Liquidity Score": st.column_config.ProgressColumn(
+                "Liquidity Score", min_value=0, max_value=100, format="%.1f",
+                help="Composite liquidity safety score based on liquidation horizon and cash buffers.",
+            ),
+            "AUM (₹ Cr)": st.column_config.NumberColumn(format="%.0f", help="Fund total assets in Indian Crores."),
+            "Days · 25%": st.column_config.NumberColumn(format="%.1f days", help="Trading days required to liquidate 25% portfolio."),
+            "Days · 50%": st.column_config.NumberColumn(format="%.1f days", help="Trading days required to liquidate 50% portfolio."),
         },
     )
 
+    clean_fund_names = [_clean_scheme_name(s, max_chars=28) for s in scored["fund_name"]]
     bar = go.Figure()
-    bar.add_trace(go.Bar(y=scored["fund_name"], x=scored["days_to_liquidate_25pct"], name="25% Portfolio", orientation="h", marker_color="#22D3EE"))
-    bar.add_trace(go.Bar(y=scored["fund_name"], x=scored["days_to_liquidate_50pct"], name="50% Portfolio", orientation="h", marker_color="#F59E0B"))
+    bar.add_trace(go.Bar(y=clean_fund_names, x=scored["days_to_liquidate_25pct"], name="25% Portfolio", orientation="h", marker_color="#22D3EE"))
+    bar.add_trace(go.Bar(y=clean_fund_names, x=scored["days_to_liquidate_50pct"], name="50% Portfolio", orientation="h", marker_color="#F59E0B"))
     bar.add_vline(x=float(st.session_state["regulatory_penalty_threshold"]), line_dash="dash", line_color="#F43F5E", annotation_text="Penalty threshold")
     bar.update_layout(title="SEBI stress-test liquidation horizon", barmode="group", xaxis_title="Trading days to liquidate", height=390)
-    st.plotly_chart(apply_modern_plotly_theme(bar), width="stretch")
+    st.plotly_chart(apply_modern_plotly_theme(bar), width="stretch", config=PLOTLY_CONFIG)
 
     bubble = go.Figure(
         go.Scatter(
             x=scored["aum_cr"],
             y=scored["days_to_liquidate_50pct"],
-            mode="markers+text",
-            text=scored["fund_name"].str.slice(0, 20),
-            textposition="top center",
-            marker={"size": 12 + pd.to_numeric(scored["small_mid_cap_exposure_pct"], errors="coerce").fillna(0) * 0.35, "color": scored["liquidity_score"], "colorscale": "Viridis", "cmin": 0, "cmax": 100, "showscale": True, "colorbar": {"title": "Score"}},
-            hovertemplate="%{text}<br>AUM ₹%{x:,.0f} Cr<br>50% liquidation %{y:.1f} days<extra></extra>",
+            mode="markers",
+            customdata=[_clean_scheme_name(s, max_chars=28) for s in scored["fund_name"]],
+            marker={"size": 14 + pd.to_numeric(scored["small_mid_cap_exposure_pct"], errors="coerce").fillna(0) * 0.35, "color": scored["liquidity_score"], "colorscale": "Viridis", "cmin": 0, "cmax": 100, "showscale": True, "colorbar": {"title": "Score"}, "line": {"color": "rgba(255,255,255,0.7)", "width": 1.2}},
+            hovertemplate="<b>%{customdata}</b><br>AUM: ₹%{x:,.0f} Cr<br>50% Liquidation: %{y:.1f} days<extra></extra>",
         )
     )
     bubble.update_layout(title="AUM size vs. liquidation tail", xaxis_title="AUM (₹ Crores)", yaxis_title="Days to liquidate 50%", height=390)
-    st.plotly_chart(apply_modern_plotly_theme(bubble), width="stretch")
+    st.plotly_chart(apply_modern_plotly_theme(bubble), width="stretch", config=PLOTLY_CONFIG)
 
 
 def _render_holdings_intelligence(peer_pool: list[dict[str, Any]]) -> None:
-    st.markdown('<p class="section-kicker">Portfolio holdings overlap & diversification</p>', unsafe_allow_html=True)
+    from regulatory_intelligence import (
+        calculate_portfolio_diversification_score,
+        common_stocks_breakdown,
+        compute_holdings_overlap,
+        parse_uploaded_holdings_csv,
+    )
+    st.markdown('<p class="section-kicker">Portfolio holdings overlap &amp; diversification</p>', unsafe_allow_html=True)
     st.caption("Pre-seeded holdings are illustrative approximations, not current official disclosures. Upload AMC factsheet holdings for precise overlap estimates.")
-    with st.expander("Upload custom holdings CSV", expanded=False):
+    with st.expander("Upload custom holdings CSV", expanded=False, icon=":material/upload_file:"):
         uploaded = st.file_uploader("CSV columns: fund_name, ticker, stock_name, sector, weight_pct", type=["csv"], key="regulatory_holdings_csv")
         if uploaded is not None:
             try:
@@ -1302,10 +2049,10 @@ def _render_holdings_intelligence(peer_pool: list[dict[str, Any]]) -> None:
         )
     )
     heatmap.update_layout(title="Pairwise holdings overlap matrix", height=450, xaxis={"tickangle": -35})
-    st.plotly_chart(apply_modern_plotly_theme(heatmap), width="stretch")
+    st.plotly_chart(apply_modern_plotly_theme(heatmap), width="stretch", config=PLOTLY_CONFIG)
 
-    deep_dive, sectors_column = st.columns([1.2, 1])
-    with deep_dive:
+    tab_stocks, tab_sectors = st.tabs(["Common Stock Breakdown", "Combined Sector Exposure"])
+    with tab_stocks:
         if breakdown.empty:
             st.info("No common stock holdings for this pair.")
         else:
@@ -1313,17 +2060,17 @@ def _render_holdings_intelligence(peer_pool: list[dict[str, Any]]) -> None:
             butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["weight_in_A (%)"], name=fund_a, orientation="h", marker_color="#22D3EE"))
             butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["weight_in_B (%)"], name=fund_b, orientation="h", marker_color="#10B981"))
             butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["overlapping_weight (%)"], name="Intersection", orientation="h", marker_color="#F59E0B", opacity=0.8))
-            butterfly.update_layout(title="Common stock weights", barmode="group", xaxis_title="Portfolio weight (%)", height=470)
-            st.plotly_chart(apply_modern_plotly_theme(butterfly), width="stretch")
+            butterfly.update_layout(title="Common stock weights", barmode="group", xaxis_title="Portfolio weight (%)", height=430)
+            st.plotly_chart(apply_modern_plotly_theme(butterfly), width="stretch", config=PLOTLY_CONFIG)
             st.dataframe(breakdown.head(10), hide_index=True, width="stretch")
-    with sectors_column:
+    with tab_sectors:
         sector_data = diversification["sector_exposure"]
         if sector_data.empty:
             st.info("Sector data is unavailable for this basket.")
         else:
             treemap = go.Figure(go.Treemap(labels=sector_data["sector"], parents=[""] * len(sector_data), values=sector_data["weight_pct"], marker={"colors": sector_data["weight_pct"], "colorscale": "Viridis", "line": {"color": "#0F172A", "width": 2}}, texttemplate="%{label}<br>%{value:.1f}%", hovertemplate="%{label}<br>%{value:.1f}% exposure<extra></extra>"))
             treemap.update_layout(title="Combined sector concentration", height=400)
-            st.plotly_chart(apply_modern_plotly_theme(treemap), width="stretch")
+            st.plotly_chart(apply_modern_plotly_theme(treemap), width="stretch", config=PLOTLY_CONFIG)
             st.dataframe(sector_data.rename(columns={"sector": "Sector", "weight_pct": "Basket Weight (%)"}), hide_index=True, width="stretch")
 
 
@@ -1333,6 +2080,13 @@ def _render_regime_slicer(
     weights: dict[str, float],
     rf_rate: float,
 ) -> None:
+    from regulatory_intelligence import (
+        HISTORICAL_REGIMES,
+        MONTHLY_REGIMES,
+        classify_nifty_months,
+        evaluate_funds_by_regime,
+        fetch_nifty_benchmark,
+    )
     st.markdown('<p class="section-kicker">Market regime rating slicer</p>', unsafe_allow_html=True)
     regimes = [*HISTORICAL_REGIMES, *MONTHLY_REGIMES, "Custom Date Window"]
     selected_regime = st.selectbox("Market regime", regimes, key="regulatory_market_regime")
@@ -1341,12 +2095,16 @@ def _render_regime_slicer(
         return
     histories: dict[int, pd.DataFrame] = {}
     failures = []
+    parallel_histories = fetch_schemes_parallel(peer_pool, lookback_years=10)
     for fund in peer_pool:
-        response = fetch_scheme_history(int(fund["scheme_code"]), 10)
-        if response["error"] or response["history"].empty:
-            failures.append(f"{fund['scheme_name']}: {response['error'] or 'No NAV history'}")
+        code = int(fund["scheme_code"])
+        res = parallel_histories.get(code)
+        history = res["history"] if res else pd.DataFrame()
+        error = res["error"] if res else "No NAV history"
+        if error or history.empty:
+            failures.append(f"{fund['scheme_name']}: {error or 'No NAV history'}")
         else:
-            histories[int(fund["scheme_code"])] = response["history"]
+            histories[code] = history
     for failure in failures:
         st.warning(failure)
     if not histories:
@@ -1419,11 +2177,30 @@ def _render_regime_slicer(
         x_min = min(0.0, float(capture["downside_capture_ratio"].min()) - 10)
         y_max = max(120.0, float(capture["upside_capture_ratio"].max()) + 10)
         scatter.add_shape(type="rect", x0=x_min, x1=100, y0=100, y1=y_max, fillcolor="rgba(16,185,129,.10)", line={"width": 0}, layer="below")
-        scatter.add_trace(go.Scatter(x=capture["downside_capture_ratio"], y=capture["upside_capture_ratio"], mode="markers+text", text=capture["scheme_name"].str.slice(0, 18), textposition="top center", marker={"size": 13, "color": capture["regime_star_rating"], "colorscale": "Viridis", "cmin": 1, "cmax": 5, "showscale": True}, hovertemplate="%{text}<br>Downside %{x:.1f}%<br>Upside %{y:.1f}%<extra></extra>"))
+        clean_capture_names = [_clean_scheme_name(s, max_chars=24) for s in capture["scheme_name"]]
+        scatter.add_trace(
+            go.Scatter(
+                x=capture["downside_capture_ratio"],
+                y=capture["upside_capture_ratio"],
+                mode="markers",
+                customdata=clean_capture_names,
+                marker={
+                    "size": 13,
+                    "color": capture["regime_star_rating"],
+                    "colorscale": "Viridis",
+                    "cmin": 1,
+                    "cmax": 5,
+                    "showscale": True,
+                    "colorbar": {"title": "Stars"},
+                    "line": {"color": "rgba(255,255,255,0.7)", "width": 1.2},
+                },
+                hovertemplate="<b>%{customdata}</b><br>Downside: %{x:.1f}%<br>Upside: %{y:.1f}%<extra></extra>",
+            )
+        )
         scatter.add_vline(x=100, line_dash="dash", line_color="#94A3B8")
         scatter.add_hline(y=100, line_dash="dash", line_color="#94A3B8")
         scatter.update_layout(title="Capture ratio quadrant · All-Weather Alpha shaded", xaxis_title="Downside Capture (%) · lower is better", yaxis_title="Upside Capture (%) · higher is better", height=450)
-        st.plotly_chart(apply_modern_plotly_theme(scatter), width="stretch")
+        st.plotly_chart(apply_modern_plotly_theme(scatter), width="stretch", config=PLOTLY_CONFIG)
     else:
         st.info("Benchmark capture ratios are unavailable for this date window.")
 
@@ -1438,29 +2215,7 @@ def _render_regime_slicer(
         migration.index = result["scheme_name"].tolist()
         figure = go.Figure(go.Heatmap(z=migration.to_numpy(), x=migration.columns, y=migration.index, text=migration.to_numpy(), texttemplate="%{text:.0f}★", zmin=1, zmax=5, colorscale=[[0, "#1E293B"], [0.5, "#F59E0B"], [1, "#10B981"]], colorbar={"title": "Stars"}, hovertemplate="%{y}<br>%{x}: %{z:.0f} stars<extra></extra>"))
         figure.update_layout(title="Regime star-rating migration", height=380)
-        st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch")
-
-
-def _render_regulatory_intelligence(
-    peer_pool: list[dict[str, Any]],
-    rated: pd.DataFrame,
-    weights: dict[str, float],
-    rf_rate: float,
-) -> None:
-    _sync_regulatory_peer_data(peer_pool)
-    view = st.segmented_control(
-        "Portfolio & regulatory view",
-        ["SEBI Liquidity Monitor", "Holdings Overlap", "Market Regimes"],
-        default="SEBI Liquidity Monitor",
-        key="regulatory_view",
-        width="stretch",
-    )
-    if view == "Holdings Overlap":
-        _render_holdings_intelligence(peer_pool)
-    elif view == "Market Regimes":
-        _render_regime_slicer(peer_pool, rated, weights, rf_rate)
-    else:
-        _render_liquidity_monitor(peer_pool, rated)
+        st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch", config=PLOTLY_CONFIG)
 
 
 @st.fragment
@@ -1492,6 +2247,7 @@ def _enhance_with_advanced_metrics(
 
     benchmark_df = pd.DataFrame(columns=["date", "close"])
     if benchmark_source == "Nifty 50 (^NSEI)" and histories:
+        from regulatory_intelligence import fetch_nifty_benchmark
         benchmark_start = min(pd.to_datetime(history["date"]).min() for history in histories.values() if not history.empty)
         benchmark_end = max(pd.to_datetime(history["date"]).max() for history in histories.values() if not history.empty)
         benchmark_df = fetch_nifty_benchmark(
@@ -1563,6 +2319,722 @@ def _enhance_with_advanced_metrics(
     return enriched
 
 
+def _render_stock_technical_chart(ticker: str, df_daily: pd.DataFrame) -> None:
+    """Render interactive daily Candlestick + EMA-21/SMA-50 + RSI subplot."""
+    if df_daily.empty or len(df_daily) < 15:
+        return
+    recent_df = df_daily.tail(120).copy()
+    close = recent_df["Close"]
+    ema21 = close.ewm(span=21, adjust=False).mean()
+    sma50 = close.rolling(window=min(50, len(close)), min_periods=1).mean()
+
+    delta = close.diff()
+    gain = delta.clip(lower=0)
+    loss = -delta.clip(upper=0)
+    avg_gain = gain.ewm(alpha=1 / 14, min_periods=14, adjust=False).mean()
+    avg_loss = loss.ewm(alpha=1 / 14, min_periods=14, adjust=False).mean()
+    rs = avg_gain / avg_loss.replace(0, np.nan)
+    rsi = (100 - (100 / (1 + rs))).fillna(50.0)
+
+    fig = make_subplots(
+        rows=2, cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.06,
+        row_heights=[0.72, 0.28],
+    )
+
+    fig.add_trace(
+        go.Candlestick(
+            x=recent_df.index,
+            open=recent_df["Open"],
+            high=recent_df["High"],
+            low=recent_df["Low"],
+            close=recent_df["Close"],
+            name="Price",
+            increasing_line_color="#10B981",
+            decreasing_line_color="#F43F5E",
+            increasing_fillcolor="#10B981",
+            decreasing_fillcolor="#F43F5E",
+        ),
+        row=1, col=1,
+    )
+    fig.add_trace(
+        go.Scatter(x=recent_df.index, y=ema21, name="EMA-21", line={"color": "#22D3EE", "width": 1.5}),
+        row=1, col=1,
+    )
+    fig.add_trace(
+        go.Scatter(x=recent_df.index, y=sma50, name="SMA-50", line={"color": "#F59E0B", "width": 1.5, "dash": "dash"}),
+        row=1, col=1,
+    )
+    fig.add_trace(
+        go.Scatter(x=recent_df.index, y=rsi, name="RSI (14)", line={"color": "#818CF8", "width": 1.5}),
+        row=2, col=1,
+    )
+    fig.add_hline(y=70, line_dash="dash", line_color="rgba(244,63,94,0.4)", row=2, col=1)
+    fig.add_hline(y=30, line_dash="dash", line_color="rgba(16,185,129,0.4)", row=2, col=1)
+    fig.add_hrect(y0=30, y1=70, fillcolor="rgba(255,255,255,0.02)", line_width=0, row=2, col=1)
+
+    fig.update_layout(
+        title=f"{ticker} · Technical Price Action (Daily OHLC + EMA-21/SMA-50 & RSI)",
+        xaxis_rangeslider_visible=False,
+        height=460,
+    )
+    fig.update_yaxes(title_text="Price (₹)", row=1, col=1)
+    fig.update_yaxes(title_text="RSI", range=[0, 100], row=2, col=1)
+
+    st.plotly_chart(apply_modern_plotly_theme(fig), width="stretch", config=PLOTLY_CONFIG)
+
+
+@st.fragment
+def _render_stock_screener() -> None:
+    from stock_engine import (
+        _fetch_stock_raw_data,
+        analyze_watchlist,
+        format_ticker,
+        score_to_rating,
+    )
+    st.markdown(
+        """
+        <div class="workspace-header">
+          <div>
+            <h2 class="workspace-title">Multi-Horizon Equity Engine</h2>
+            <p class="workspace-subtitle">Orthogonal screening across Intraday (VWAP / RSI), Short-Term Swing (MACD / ATR), and Long-Term Quality (ROE / 200-SMA).</p>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    ctrl_col1, ctrl_col2, ctrl_col3 = st.columns([3, 1, 1])
+    with ctrl_col1:
+        default_tickers_str = ", ".join(st.session_state.get("stock_watchlist", DEFAULT_WATCHLIST))
+        watchlist_input = st.text_input(
+            "Watchlist Tickers (comma-separated)",
+            value=default_tickers_str,
+            key="screener_ticker_input",
+            help="Enter NSE/BSE stock symbols. Suffix .NS is automatically added if omitted.",
+        )
+    with ctrl_col2:
+        st.write("")
+        st.write("")
+        scan_btn = st.button("Scan Watchlist", key="screener_scan_btn", icon=":material/search:", width="stretch")
+    with ctrl_col3:
+        st.write("")
+        st.write("")
+        reset_btn = st.button("Reset Top 10", key="screener_reset_btn", icon=":material/restart_alt:", width="stretch")
+
+    if reset_btn:
+        st.session_state["stock_watchlist"] = list(DEFAULT_WATCHLIST)
+        st.session_state["scanned_stocks"] = []
+        st.toast("Watchlist reset to Top 10 Indian Large-Caps.", icon=":material/restart_alt:")
+        st.rerun()
+
+    parsed_tickers = [format_ticker(t.strip()) for t in watchlist_input.split(",") if t.strip()]
+    if parsed_tickers:
+        st.session_state["stock_watchlist"] = parsed_tickers
+
+    if scan_btn or not st.session_state.get("scanned_stocks"):
+        skeleton_placeholder = st.empty()
+        with skeleton_placeholder.container():
+            render_stock_screener_skeleton()
+        st.session_state["scanned_stocks"] = analyze_watchlist(st.session_state["stock_watchlist"])
+        skeleton_placeholder.empty()
+
+    scanned = st.session_state.get("scanned_stocks", [])
+    if not scanned:
+        st.info("Enter tickers above and click 'Scan Watchlist' to begin screening.")
+        return
+
+    # Macro KPI Summary Cards
+    strong_buys = sum(
+        1 for s in scanned
+        if any(s[h]["rating"] == "Strong Buy" for h in ("intraday", "short_term", "long_term"))
+    )
+    buys = sum(
+        1 for s in scanned
+        if any(s[h]["rating"] == "Buy" for h in ("intraday", "short_term", "long_term"))
+        and not any(s[h]["rating"] == "Strong Buy" for h in ("intraday", "short_term", "long_term"))
+    )
+    holds = sum(
+        1 for s in scanned
+        if all(s[h]["rating"] == "Hold" for h in ("intraday", "short_term", "long_term"))
+    )
+    cautions = len(scanned) - (strong_buys + buys + holds)
+
+    kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+    with kpi1:
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-1">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+              <div class="stock-kpi-title" style="margin:0">Coverage Universe</div>
+              <span class="qs-icon-badge slate">{render_icon("layers", size=14, color="#9CA3AF")}</span>
+            </div>
+            <div class="stock-kpi-val" style="color:#F9FAFB">{len(scanned)} <span style="font-size:0.8rem;color:#9CA3AF">Stocks</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with kpi2:
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-2">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+              <div class="stock-kpi-title" style="margin:0">High Conviction</div>
+              <span class="qs-icon-badge">{render_icon("trending_up", size=14, color="#10B981")}</span>
+            </div>
+            <div class="stock-kpi-val" style="color:#10B981">{strong_buys} <span style="font-size:0.8rem;color:#6EE7B7">Strong Buy</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with kpi3:
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-3">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+              <div class="stock-kpi-title" style="margin:0">Constructive / Buy</div>
+              <span class="qs-icon-badge cyan">{render_icon("trending_up", size=14, color="#22D3EE")}</span>
+            </div>
+            <div class="stock-kpi-val" style="color:#34D399">{buys} <span style="font-size:0.8rem;color:#A7F3D0">Buy</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+    with kpi4:
+        st.markdown(
+            f"""<div class="stock-kpi-card qs-card-stagger-4">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+              <div class="stock-kpi-title" style="margin:0">Neutral / Review</div>
+              <span class="qs-icon-badge amber">{render_icon("clock", size=14, color="#F59E0B")}</span>
+            </div>
+            <div class="stock-kpi-val" style="color:#F59E0B">{holds + max(0, cautions)} <span style="font-size:0.8rem;color:#FCD34D">Hold / Review</span></div></div>""",
+            unsafe_allow_html=True,
+        )
+
+    st.markdown('<p class="section-kicker" style="margin-top:24px">Multi-Horizon Screener Board</p>', unsafe_allow_html=True)
+
+    table_rows = []
+    for s in scanned:
+        table_rows.append({
+            "Ticker": s["ticker"],
+            "Company": s["name"],
+            "Sector": s["sector"],
+            "Price (₹)": s["current_price"],
+            "Intraday Score": s["intraday"]["score"],
+            "Intraday Rating": s["intraday"]["rating"],
+            "Intraday SL / Target": f"{format_inr(s['intraday']['atr_stop_loss'], compact=False)} / {format_inr(s['intraday']['atr_target'], compact=False)}",
+            "Swing Score": s["short_term"]["score"],
+            "Swing Rating": s["short_term"]["rating"],
+            "Swing SL / Target": f"{format_inr(s['short_term']['atr_stop_loss'], compact=False)} / {format_inr(s['short_term']['atr_target'], compact=False)}",
+            "Long-Term Score": s["long_term"]["score"],
+            "Long-Term Rating": s["long_term"]["rating"],
+        })
+    df_screener = pd.DataFrame(table_rows)
+
+    st.dataframe(
+        df_screener,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Ticker": st.column_config.TextColumn("Ticker", width="small", help="NSE ticker symbol."),
+            "Company": st.column_config.TextColumn("Company", width="medium", help="Corporate issuer title."),
+            "Sector": st.column_config.TextColumn("Sector", width="medium", help="Industry sector segment."),
+            "Price (₹)": st.column_config.NumberColumn("Price (₹)", format="₹%.2f", help="Last traded price in Indian Rupees."),
+            "Intraday Score": st.column_config.ProgressColumn(
+                "Intraday Score", min_value=0, max_value=100, format="%.1f",
+                help="Intraday momentum score based on VWAP spread, 5m RSI, and volume surge.",
+            ),
+            "Intraday Rating": st.column_config.TextColumn("Intraday Rating", width="small", help="Session trading stance."),
+            "Swing Score": st.column_config.ProgressColumn(
+                "Swing (1-12W)", min_value=0, max_value=100, format="%.1f",
+                help="Multi-week swing momentum score based on daily MACD, RSI, and 52W high distance.",
+            ),
+            "Swing Rating": st.column_config.TextColumn("Swing Rating", width="small", help="Multi-week swing stance."),
+            "Long-Term Score": st.column_config.ProgressColumn(
+                "Long-Term (3-5Y)", min_value=0, max_value=100, format="%.1f",
+                help="Structural quality score based on ROE, margin, valuation, and 200-SMA trend.",
+            ),
+            "Long-Term Rating": st.column_config.TextColumn("Long-Term Rating", width="small", help="Core investment stance."),
+        },
+    )
+
+    # Multi-Horizon Strategic Positioning Matrix (Plotly)
+    st.markdown('<p class="section-kicker" style="margin-top:20px">Horizon Positioning Matrix</p>', unsafe_allow_html=True)
+    matrix_fig = go.Figure()
+
+    matrix_fig.add_shape(
+        type="rect",
+        x0=60, x1=100,
+        y0=60, y1=100,
+        fillcolor="rgba(16,185,129,0.12)",
+        line={"width": 1, "color": "rgba(16,185,129,0.4)"},
+        layer="below",
+    )
+    matrix_fig.add_annotation(
+        x=62, y=63,
+        text="Institutional Sweet Spot (Momentum + Quality)",
+        showarrow=False,
+        xanchor="left",
+        yanchor="bottom",
+        font={"color": "rgba(110,231,183,0.8)", "size": 10.5, "family": "-apple-system, sans-serif"},
+    )
+
+    tickers_list = [s["ticker"] for s in scanned]
+    display_tickers = [t.replace(".NS", "") for t in tickers_list]
+    swing_scores = [s["short_term"]["score"] for s in scanned]
+    lt_scores = [s["long_term"]["score"] for s in scanned]
+    intraday_scores = [s["intraday"]["score"] for s in scanned]
+    hover_texts = [
+        f"<b>{s['ticker']}</b> - {s['name']}<br>"
+        f"Current: ₹{s['current_price']:,.2f}<br>"
+        f"Intraday: {s['intraday']['score']:.1f} ({s['intraday']['rating']})<br>"
+        f"Swing: {s['short_term']['score']:.1f} ({s['short_term']['rating']})<br>"
+        f"Long-Term: {s['long_term']['score']:.1f} ({s['long_term']['rating']})"
+        for s in scanned
+    ]
+
+    matrix_fig.add_trace(
+        go.Scatter(
+            x=swing_scores,
+            y=lt_scores,
+            mode="markers+text",
+            text=display_tickers,
+            textposition="top right",
+            textfont={"size": 10.5, "color": "#F3F4F6"},
+            customdata=hover_texts,
+            hovertemplate="%{customdata}<extra></extra>",
+            marker={
+                "size": [14 + (sc / 100.0) * 12 for sc in intraday_scores],
+                "color": swing_scores,
+                "colorscale": [[0, "#F43F5E"], [0.4, "#F59E0B"], [0.65, "#34D399"], [1, "#10B981"]],
+                "cmin": 20,
+                "cmax": 90,
+                "showscale": True,
+                "colorbar": {"title": "Swing Score"},
+                "line": {"color": "rgba(255,255,255,0.7)", "width": 1.5},
+            },
+        )
+    )
+
+    matrix_fig.add_vline(x=50, line_dash="dash", line_color="rgba(156,163,175,0.4)")
+    matrix_fig.add_hline(y=50, line_dash="dash", line_color="rgba(156,163,175,0.4)")
+    matrix_fig.update_layout(
+        title="Multi-Horizon Strategic Positioning (Swing Momentum vs. Quality)",
+        xaxis={"title": "Short-Term Swing Score (1-12W) →", "range": [10, 100]},
+        yaxis={"title": "Long-Term Quality Score (3-5Y+) →", "range": [10, 100]},
+        height=480,
+    )
+    st.plotly_chart(apply_modern_plotly_theme(matrix_fig), width="stretch", config=PLOTLY_CONFIG)
+
+    # Deep-Dive Stock Inspector
+    st.markdown('<p class="section-kicker" style="margin-top:20px">Deep-Dive Stock Inspector</p>', unsafe_allow_html=True)
+    selected_ticker = st.selectbox(
+        "Select Stock for Full Signal Decomposition",
+        options=tickers_list,
+        index=0 if tickers_list else 0,
+        format_func=lambda t: f"{t} · {next((s['name'] for s in scanned if s['ticker'] == t), t)}",
+        key="screener_selected_stock",
+    )
+
+    stock_detail = next((s for s in scanned if s["ticker"] == selected_ticker), None)
+    if stock_detail:
+        feed_badge = "LIVE FEED" if stock_detail.get("is_live_feed") else "SIMULATED CACHE"
+        st.markdown(
+            f"""
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-radius:12px;background:rgba(30,41,59,0.5);border:1px solid rgba(255,255,255,0.08);margin-bottom:16px">
+              <div>
+                <span style="font-size:1.25rem;font-weight:800;color:#F9FAFB">{html.escape(stock_detail['name'])}</span>
+                <span style="color:#9CA3AF;font-size:0.85rem;margin-left:8px">({stock_detail['ticker']}) · {html.escape(stock_detail['sector'])}</span>
+              </div>
+              <div style="text-align:right">
+                <span style="font-size:1.35rem;font-weight:800;color:#34D399">₹{stock_detail['current_price']:,.2f}</span>
+                <span style="font-size:0.75rem;color:#9CA3AF;display:block">{feed_badge}</span>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        h_col1, h_col2, h_col3 = st.columns(3)
+
+        # Intraday Card
+        intra = stock_detail["intraday"]
+        intra_rating_class = "rating-pill-strong-buy" if intra["rating"] == "Strong Buy" else ("rating-pill-buy" if intra["rating"] == "Buy" else ("rating-pill-hold" if intra["rating"] == "Hold" else "rating-pill-sell"))
+        with h_col1:
+            st.markdown(
+                f"""
+                <div class="glass-card qs-card-stagger-1" style="min-height:360px">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <div style="display:inline-flex;align-items:center;gap:8px">
+                      <span class="qs-icon-badge cyan">{render_icon("zap", size=14, color="#22D3EE")}</span>
+                      <span style="font-size:0.75rem;font-weight:800;color:#22D3EE;letter-spacing:0.08em;text-transform:uppercase">1. Intraday Engine</span>
+                    </div>
+                    <span class="rating-pill {intra_rating_class}">{intra['rating']}</span>
+                  </div>
+                  <div class="score-line" style="margin:12px 0 4px">
+                    <span class="score-value">{intra['score']:.1f}</span>
+                    <span class="score-max">/ 100</span>
+                  </div>
+                  <div class="score-bar-track"><div class="score-bar-fill" style="width:{intra['score']:.1f}%"></div></div>
+                  <p style="font-size:0.78rem;color:#CBD5E1;line-height:1.4;min-height:38px">{html.escape(intra['summary'])}</p>
+                  <div style="padding:10px 0;border-top:1px solid rgba(255,255,255,0.08);margin-top:8px">
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">ATR Stop-Loss</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#FDA4AF">₹{intra['atr_stop_loss']:,.2f}</span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">ATR Profit Target</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#6EE7B7">₹{intra['atr_target']:,.2f}</span>
+                    </div>
+                  </div>
+                  <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px">
+                    <span class="section-kicker" style="font-size:0.62rem">Core Signals</span>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+                      <div><span class="mini-label">SESSION VWAP</span><span class="mini-value">₹{intra['signals'].get('vwap', 0):,.1f}</span></div>
+                      <div><span class="mini-label">VWAP SPREAD</span><span class="mini-value {'metric-pill-pos' if intra['signals'].get('price_vs_vwap_pct', 0) >= 0 else 'metric-pill-neg'}">{intra['signals'].get('price_vs_vwap_pct', 0):+.2f}%</span></div>
+                      <div><span class="mini-label">5M RSI(14)</span><span class="mini-value">{intra['signals'].get('rsi_5m', 0):.1f}</span></div>
+                      <div><span class="mini-label">RVOL (VOL/AVG)</span><span class="mini-value">{intra['signals'].get('rvol', 0):.2f}x</span></div>
+                    </div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        # Swing Card
+        swing = stock_detail["short_term"]
+        swing_rating_class = "rating-pill-strong-buy" if swing["rating"] == "Strong Buy" else ("rating-pill-buy" if swing["rating"] == "Buy" else ("rating-pill-hold" if swing["rating"] == "Hold" else "rating-pill-sell"))
+        with h_col2:
+            st.markdown(
+                f"""
+                <div class="glass-card qs-card-stagger-2" style="min-height:360px">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <div style="display:inline-flex;align-items:center;gap:8px">
+                      <span class="qs-icon-badge amber">{render_icon("target", size=14, color="#F59E0B")}</span>
+                      <span style="font-size:0.75rem;font-weight:800;color:#F59E0B;letter-spacing:0.08em;text-transform:uppercase">2. Short-Term Swing (1-12W)</span>
+                    </div>
+                    <span class="rating-pill {swing_rating_class}">{swing['rating']}</span>
+                  </div>
+                  <div class="score-line" style="margin:12px 0 4px">
+                    <span class="score-value">{swing['score']:.1f}</span>
+                    <span class="score-max">/ 100</span>
+                  </div>
+                  <div class="score-bar-track"><div class="score-bar-fill" style="width:{swing['score']:.1f}%"></div></div>
+                  <p style="font-size:0.78rem;color:#CBD5E1;line-height:1.4;min-height:38px">{html.escape(swing['summary'])}</p>
+                  <div style="padding:10px 0;border-top:1px solid rgba(255,255,255,0.08);margin-top:8px">
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">Swing Stop-Loss</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#FDA4AF">₹{swing['atr_stop_loss']:,.2f}</span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">Swing Profit Target</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#6EE7B7">₹{swing['atr_target']:,.2f}</span>
+                    </div>
+                  </div>
+                  <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px">
+                    <span class="section-kicker" style="font-size:0.62rem">Core Signals</span>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+                      <div><span class="mini-label">EMA-21 / SMA-50</span><span class="mini-value">₹{swing['signals'].get('ema21_daily', 0):,.0f} / {swing['signals'].get('sma50_daily', 0):,.0f}</span></div>
+                      <div><span class="mini-label">DAILY MACD HIST</span><span class="mini-value {'metric-pill-pos' if swing['signals'].get('macd_hist', 0) >= 0 else 'metric-pill-neg'}">{swing['signals'].get('macd_hist', 0):+.2f}</span></div>
+                      <div><span class="mini-label">DAILY RSI(14)</span><span class="mini-value">{swing['signals'].get('rsi_daily', 0):.1f}</span></div>
+                      <div><span class="mini-label">52W HIGH DIST</span><span class="mini-value">{swing['signals'].get('distance_52w_high_pct', 0):.1f}%</span></div>
+                    </div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        # Long-Term Card
+        lt = stock_detail["long_term"]
+        lt_rating_class = "rating-pill-strong-buy" if lt["rating"] == "Strong Buy" else ("rating-pill-buy" if lt["rating"] == "Buy" else ("rating-pill-hold" if lt["rating"] == "Hold" else "rating-pill-sell"))
+        with h_col3:
+            st.markdown(
+                f"""
+                <div class="glass-card qs-card-stagger-3" style="min-height:360px">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <div style="display:inline-flex;align-items:center;gap:8px">
+                      <span class="qs-icon-badge">{render_icon("layers", size=14, color="#10B981")}</span>
+                      <span style="font-size:0.75rem;font-weight:800;color:#10B981;letter-spacing:0.08em;text-transform:uppercase">3. Long-Term (3-5Y+)</span>
+                    </div>
+                    <span class="rating-pill {lt_rating_class}">{lt['rating']}</span>
+                  </div>
+                  <div class="score-line" style="margin:12px 0 4px">
+                    <span class="score-value">{lt['score']:.1f}</span>
+                    <span class="score-max">/ 100</span>
+                  </div>
+                  <div class="score-bar-track"><div class="score-bar-fill" style="width:{lt['score']:.1f}%"></div></div>
+                  <p style="font-size:0.78rem;color:#CBD5E1;line-height:1.4;min-height:38px">{html.escape(lt['summary'])}</p>
+                  <div style="padding:10px 0;border-top:1px solid rgba(255,255,255,0.08);margin-top:8px">
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">Key Support (200-SMA)</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#FDA4AF">₹{lt['atr_stop_loss']:,.2f}</span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;margin-bottom:6px">
+                      <span style="font-size:0.75rem;color:#9CA3AF">3-Year Intrinsic Target</span>
+                      <span style="font-size:0.78rem;font-weight:700;color:#6EE7B7">₹{lt['atr_target']:,.2f}</span>
+                    </div>
+                  </div>
+                  <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px">
+                    <span class="section-kicker" style="font-size:0.62rem">Fundamentals & Trend</span>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px">
+                      <div><span class="mini-label">ROE / NET MARGIN</span><span class="mini-value">{lt['signals'].get('roe', 0):.1f}% / {lt['signals'].get('profit_margin', 0):.1f}%</span></div>
+                      <div><span class="mini-label">P/E & P/B RATIO</span><span class="mini-value">{lt['signals'].get('pe_ratio', 0):.1f}x / {lt['signals'].get('pb_ratio', 0):.1f}x</span></div>
+                      <div><span class="mini-label">DEBT / EQUITY</span><span class="mini-value">{lt['signals'].get('debt_to_equity', 0):.1f}%</span></div>
+                      <div><span class="mini-label">200-SMA SPREAD</span><span class="mini-value {'metric-pill-pos' if lt['signals'].get('price_vs_sma200_pct', 0) >= 0 else 'metric-pill-neg'}">{lt['signals'].get('price_vs_sma200_pct', 0):+.1f}%</span></div>
+                    </div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        # Candlestick / VWAP / RSI Technical Chart
+        _, df_daily, _, _ = _fetch_stock_raw_data(selected_ticker)
+        _render_stock_technical_chart(selected_ticker, df_daily)
+
+
+@st.fragment
+def _render_mf_ratings_workspace(
+    rated: pd.DataFrame,
+    histories: dict[int, pd.DataFrame],
+    weights: dict[str, float],
+    peer_pool: list[dict[str, Any]],
+) -> None:
+    st.markdown(
+        """
+        <div class="workspace-header">
+          <div>
+            <h2 class="workspace-title">Mutual Fund Ratings &amp; Peer Analytics</h2>
+            <p class="workspace-subtitle">Relative multi-factor percentile ranking with downside protection scoring and 1–5 star distribution.</p>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if rated.empty:
+        st.info("No funds with at least one year of usable history are available to rate.")
+        return
+
+    if len(rated) < 2:
+        st.markdown(
+            f"""
+            <div class="empty-state-card">
+              <div class="empty-state-title">At Least 2 Funds Required for Peer-Relative Ranking</div>
+              <div class="empty-state-desc">
+                QuantStar relies on cross-sectional percentile normalization and bell-curve star allocation. 
+                Currently, only {len(rated)} eligible fund is in the active comparison pool.
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        if st.button("Load Standard Large-Cap Peer Group", key="guardrail_load_peer", icon=":material/tune:"):
+            st.session_state["peer_pool"] = get_default_peer_group()
+            st.toast("Loaded default large-cap peer pool.", icon=":material/check_circle:")
+            st.rerun()
+        return
+
+    _render_podium_cards(rated)
+
+    st.markdown('<p class="section-kicker" style="margin-top:24px">Peer Rating Leaderboard</p>', unsafe_allow_html=True)
+    display = rated[
+        ["scheme_name", "star_display", "composite_score", "rolling_return", "sharpe", "sortino", "max_drawdown", "expense_ratio"]
+    ].rename(columns={
+        "scheme_name": "Fund Name",
+        "star_display": "Rating",
+        "composite_score": "Composite Score",
+        "rolling_return": "3Y Rolling Return",
+        "sharpe": "Sharpe Ratio",
+        "sortino": "Sortino Ratio",
+        "max_drawdown": "Max Drawdown",
+        "expense_ratio": "Expense Ratio",
+    })
+    display["Max Drawdown"] = -display["Max Drawdown"]
+    st.dataframe(
+        display,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "Composite Score": st.column_config.ProgressColumn(
+                "Composite Score",
+                help="Normalized 0–100 score based on your custom factor weighting.",
+                min_value=0,
+                max_value=100,
+                format="%.1f / 100",
+            ),
+            "Rating": st.column_config.TextColumn(
+                "Rating",
+                help="Peer-relative star rating (1 to 5 stars) using Gaussian bell-curve cutoffs.",
+                width="small",
+            ),
+            "3Y Rolling Return": st.column_config.NumberColumn(
+                "3Y Rolling Return",
+                help="Three-year rolling annualized CAGR across lookback window.",
+                format="%.2f %%",
+            ),
+            "Sharpe Ratio": st.column_config.NumberColumn(
+                "Sharpe Ratio",
+                help="Annualized excess return per unit of total volatility.",
+                format="%.2f",
+            ),
+            "Sortino Ratio": st.column_config.NumberColumn(
+                "Sortino Ratio",
+                help="Annualized excess return per unit of downside risk only.",
+                format="%.2f",
+            ),
+            "Max Drawdown": st.column_config.NumberColumn(
+                "Max Drawdown",
+                help="Maximum observed peak-to-trough drop.",
+                format="%.2f %%",
+            ),
+            "Expense Ratio": st.column_config.NumberColumn(
+                "Expense Ratio",
+                help="Annual fund total expense ratio (TER) deducted by AMC.",
+                format="%.2f %%",
+            ),
+        },
+    )
+
+    st.markdown('<p class="section-kicker" style="margin-top:28px">Deep Visual Analytics</p>', unsafe_allow_html=True)
+    chart_view = st.segmented_control(
+        "Visual Analytics View",
+        options=[
+            "Risk-Return Efficiency",
+            "Multi-Factor Radar",
+            "Growth of ₹10K",
+            "Underwater Drawdown",
+            "Benchmark Alpha & Beta",
+        ],
+        default="Risk-Return Efficiency",
+        key="mf_analytics_chart_view",
+        label_visibility="collapsed",
+    )
+
+    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+    if chart_view == "Risk-Return Efficiency":
+        _render_efficiency_frontier(rated)
+    elif chart_view == "Multi-Factor Radar":
+        _render_radar_chart(rated)
+    elif chart_view == "Growth of ₹10K":
+        _render_growth_chart(peer_pool, histories)
+    elif chart_view == "Underwater Drawdown":
+        _render_drawdown_chart(peer_pool, histories)
+    elif chart_view == "Benchmark Alpha & Beta":
+        benchmark_source = st.selectbox(
+            "Benchmark Series",
+            options=["Nifty 50 (^NSEI)", "Category peer median"],
+            key="advanced_benchmark_source",
+            help="Choose reference series for alpha, beta, and capture metrics.",
+        )
+        analytics_rated = _enhance_with_advanced_metrics(
+            rated,
+            histories,
+            peer_pool,
+            float(st.session_state["risk_free_rate"]) / 100,
+            benchmark_source,
+        )
+        advanced = analytics_rated[[
+            "scheme_name",
+            "scheme_category",
+            "beta",
+            "jensens_alpha",
+            "rolling_beat_rate",
+            "high_consistency",
+            "upside_capture",
+            "downside_capture",
+            "recovery_days",
+            "ulcer_index",
+        ]].copy().rename(columns={
+            "scheme_name": "Fund",
+            "scheme_category": "Category",
+            "beta": "Beta",
+            "jensens_alpha": "Jensen's Alpha (%)",
+            "rolling_beat_rate": "3Y Beat Rate (%)",
+            "high_consistency": "High-Consistency",
+            "upside_capture": "Upside Capture (%)",
+            "downside_capture": "Downside Capture (%)",
+            "recovery_days": "Recovery Days",
+            "ulcer_index": "Ulcer Index",
+        })
+        st.dataframe(
+            advanced,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Jensen's Alpha (%)": st.column_config.NumberColumn(format="%.2f %%"),
+                "3Y Beat Rate (%)": st.column_config.NumberColumn(format="%.1f %%"),
+                "Upside Capture (%)": st.column_config.NumberColumn(format="%.1f %%"),
+                "Downside Capture (%)": st.column_config.NumberColumn(format="%.1f %%"),
+                "Recovery Days": st.column_config.NumberColumn(format="%.0f"),
+                "Ulcer Index": st.column_config.NumberColumn(format="%.2f"),
+                "High-Consistency": st.column_config.CheckboxColumn(),
+            },
+        )
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
+@st.fragment
+def _render_simulators_workspace(
+    peer_pool: list[dict[str, Any]],
+    weights: dict[str, float],
+    rf_rate: float,
+) -> None:
+    st.markdown(
+        """
+        <div class="workspace-header">
+          <div>
+            <h2 class="workspace-title">Simulators &amp; Out-of-Sample Backtesting</h2>
+            <p class="workspace-subtitle">Exact trading-day SIP wealth compounding, Indian FY 2026–27 FIFO post-tax waterfall, and Star Trap survivorship testing.</p>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    sim_view = st.segmented_control(
+        "Simulator View",
+        options=["SIP Step-Up & FIFO Post-Tax Calculator", "Historical Star Trap Backtester"],
+        default="SIP Step-Up & FIFO Post-Tax Calculator",
+        key="simulators_sub_toggle",
+        label_visibility="collapsed",
+    )
+    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+    if sim_view == "Historical Star Trap Backtester":
+        _render_star_trap_backtester(peer_pool, weights, rf_rate)
+    else:
+        _render_sip_simulator(peer_pool)
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
+@st.fragment
+def _render_regulatory_workspace(
+    peer_pool: list[dict[str, Any]],
+    rated: pd.DataFrame,
+    weights: dict[str, float],
+    rf_rate: float,
+) -> None:
+    _sync_regulatory_peer_data(peer_pool)
+    st.markdown(
+        """
+        <div class="workspace-header">
+          <div>
+            <h2 class="workspace-title">Regulatory Compliance &amp; Portfolio Overlap</h2>
+            <p class="workspace-subtitle">SEBI/AMFI liquidity stress-test simulation, pairwise holdings overlap matrix, and Nifty 50 market regime slicing.</p>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    reg_view = st.segmented_control(
+        "Regulatory & Overlap View",
+        options=["SEBI Liquidity Stress-Test", "Holdings Overlap Heatmap", "Market Regime Slicer"],
+        default="SEBI Liquidity Stress-Test",
+        key="regulatory_sub_toggle",
+        label_visibility="collapsed",
+    )
+    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+    if reg_view == "Holdings Overlap Heatmap":
+        _render_holdings_intelligence(peer_pool)
+    elif reg_view == "Market Regime Slicer":
+        _render_regime_slicer(peer_pool, rated, weights, rf_rate)
+    else:
+        _render_liquidity_monitor(peer_pool, rated)
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
 def _dashboard_fragment() -> None:
     with st.sidebar:
         st.markdown('<p class="section-kicker">Portfolio lens</p>', unsafe_allow_html=True)
@@ -1591,7 +3063,15 @@ def _dashboard_fragment() -> None:
                 }[metric],
             )
 
-        normalized_weights = normalize_weights(_current_weights())
+        active_weights = _current_weights()
+        if sum(active_weights.values()) == 0:
+            st.warning("All factor weights are set to 0%. Ratings require at least one positive factor weight.", icon=":material/warning:")
+            if st.button("Restore Balanced Weights", key="guardrail_restore_zero_weights", icon=":material/restart_alt:"):
+                _reset_weights()
+                st.toast("Restored Balanced risk profile weights.", icon=":material/restart_alt:")
+                st.rerun()
+
+        normalized_weights = normalize_weights(active_weights)
         st.markdown('<p class="section-kicker">Live allocation</p>', unsafe_allow_html=True)
         _render_weight_allocation(normalized_weights)
 
@@ -1609,156 +3089,121 @@ def _dashboard_fragment() -> None:
             key="risk_free_rate",
         )
 
+    # 1. Top Command Header (Single Compact Row) - ALWAYS RENDERED FIRST AT TOP
+    header_col1, header_col2 = st.columns([1.5, 1.1])
+    with header_col1:
+        st.markdown(
+            f"""
+            <div class="command-header">
+              <div class="brand-cluster" style="display:flex;align-items:center;gap:10px">
+                <span class="qs-icon-badge" style="padding:6px;border-radius:10px">{render_icon("brand_logo", size=18, color="#10B981")}</span>
+                <div>
+                  <div class="brand-title">QUANTSTAR</div>
+                  <div class="brand-badge">INSTITUTIONAL QUANT</div>
+                </div>
+              </div>
+              <span class="status-pill"><span class="status-dot">●</span> AMFI &amp; NSE LIVE FEED</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with header_col2:
+        btn_c1, btn_c2, btn_c3, btn_c4 = st.columns([1.3, 1.2, 0.9, 0.9])
+        with btn_c1:
+            popover_placeholder = st.empty()
+        with btn_c2:
+            with st.popover("Methodology", icon=":material/info:", width="stretch"):
+                _render_methodology_popover_content()
+        with btn_c3:
+            if st.button("Refresh", key="quick_refresh_data", icon=":material/refresh:", width="stretch", help="Clear cache and re-fetch latest feeds"):
+                st.cache_data.clear()
+                st.toast("Cleared disk cache and refreshed live feeds.", icon=":material/refresh:")
+                st.rerun()
+        with btn_c4:
+            if st.button(
+                "Reset",
+                key="reset_weights",
+                icon=":material/restart_alt:",
+                width="stretch",
+                help="Restore the Balanced profile weights.",
+            ):
+                _reset_weights()
+                st.toast("Restored Balanced profile weights.", icon=":material/restart_alt:")
+                st.rerun()
+
+    # 2. 2-Tier Segmented View Switcher (5 Focused Workspaces) - ALWAYS RENDERED SECOND
+    active_workspace = st.segmented_control(
+        "Navigation Workspace",
+        options=NAV_WORKSPACES,
+        default=None if "active_nav_workspace" in st.session_state else NAV_WORKSPACES[0],
+        key="active_nav_workspace",
+        label_visibility="collapsed",
+    )
+    if not active_workspace:
+        active_workspace = NAV_WORKSPACES[0]
+
+    # 3. Main Workspace Container - STRICTLY IN PLACE BELOW THE NAVIGATION BAR
+    workspace_container = st.container()
+
     peer_pool = st.session_state["peer_pool"]
-    if peer_pool:
-        with st.spinner("Loading NAV history and calculating ratings..."):
+    if peer_pool and active_workspace == NAV_WORKSPACES[0]:
+        with workspace_container:
+            skeleton_placeholder = st.empty()
+            with skeleton_placeholder.container():
+                st.markdown('<p class="section-kicker">Peer podium</p>', unsafe_allow_html=True)
+                render_podium_skeleton(count=min(3, len(peer_pool)))
             metrics_frame, histories, warnings = _build_rated_pool(
                 peer_pool,
                 int(st.session_state["lookback_years"]),
                 float(st.session_state["risk_free_rate"]) / 100,
             )
+            skeleton_placeholder.empty()
+    elif peer_pool:
+        metrics_frame, histories, warnings = _build_rated_pool(
+            peer_pool,
+            int(st.session_state["lookback_years"]),
+            float(st.session_state["risk_free_rate"]) / 100,
+        )
     else:
         metrics_frame, histories, warnings = pd.DataFrame(), {}, []
 
     rated = rate_funds(metrics_frame, _current_weights())
-    rated = apply_illiquidity_penalty(
-        rated,
-        st.session_state["regulatory_liquidity_metadata"],
-        enabled=bool(st.session_state["regulatory_apply_penalty"]),
-        threshold_days=float(st.session_state["regulatory_penalty_threshold"]),
-        max_penalty=float(st.session_state["regulatory_penalty_max"]),
-    )
+    if bool(st.session_state.get("regulatory_apply_penalty")):
+        from regulatory_intelligence import apply_illiquidity_penalty, default_liquidity_metadata
+        if st.session_state.get("regulatory_liquidity_metadata") is None:
+            st.session_state["regulatory_liquidity_metadata"] = default_liquidity_metadata(peer_pool)
+        rated = apply_illiquidity_penalty(
+            rated,
+            st.session_state["regulatory_liquidity_metadata"],
+            enabled=True,
+            threshold_days=float(st.session_state["regulatory_penalty_threshold"]),
+            max_penalty=float(st.session_state["regulatory_penalty_max"]),
+        )
     feed_state = "LIVE" if histories and not warnings else "PARTIAL" if histories else "UNAVAILABLE"
     st.session_state["feed_state"] = feed_state
 
-    header_left, header_actions = st.columns([3, 2])
-    with header_left:
-        st.markdown(
-            f"""
-            <div class="hero-row">
-              <div>
-                <h1 class="hero-title"><span>QuantStar</span> // Dynamic MF Rating Engine</h1>
-                <p class="hero-subtitle">Peer-relative performance, risk, and cost analysis</p>
-              </div>
-              <span class="status-pill"><span class="status-dot">●</span> MFAPI · {feed_state} NAV FEED</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with header_actions:
-        reset_column, export_column = st.columns(2)
-        reset_column.button(
-            "Reset weights",
-            key="reset_weights",
-            on_click=_reset_weights,
-            width="stretch",
-            help="Restore the Balanced profile weights.",
-        )
-        export_column.download_button(
-            "Export CSV",
-            data=rated.to_csv(index=False).encode("utf-8"),
-            file_name="quantstar_fund_ratings.csv",
-            mime="text/csv",
-            disabled=rated.empty,
-            width="stretch",
-        )
+    # Populate top export popover with computed ratings
+    with popover_placeholder:
+        with st.popover("Export Tear-Sheet", icon=":material/picture_as_pdf:", width="stretch"):
+            _render_pdf_popover_content(rated, histories, _current_weights())
 
-    for warning in warnings:
-        st.warning(warning)
+    with workspace_container:
+        for warning in warnings:
+            st.warning(warning)
 
-    ratings_tab, pool_tab, analytics_tab, simulator_tab, regulatory_tab = st.tabs(
-        [
-            "Live Ratings Leaderboard",
-            "Manage Peer Pool & Search",
-            "Visual Analytics",
-            "Investor Simulators",
-            "Portfolio & Regulatory Intelligence",
-        ]
-    )
-    with ratings_tab:
-        _render_leaderboard(rated, histories, _current_weights())
-    with pool_tab:
-        _render_search_and_pool()
-    with analytics_tab:
-        if rated.empty and not histories:
-            st.info("Add funds with at least one year of history to view analytics.")
-        else:
-            if rated.empty:
-                st.info("No fund has enough history for a rating; available NAV histories are shown below.")
-            else:
-                benchmark_source = st.selectbox(
-                    "Benchmark",
-                    options=["Nifty 50 (^NSEI)", "Category peer median"],
-                    key="advanced_benchmark",
-                    help="Choose the reference series for alpha, beta, and capture metrics. Peer median uses same-category funds in the active pool.",
-                )
-                analytics_rated = _enhance_with_advanced_metrics(
-                    rated,
-                    histories,
-                    peer_pool,
-                    float(st.session_state["risk_free_rate"]) / 100,
-                    benchmark_source,
-                )
-                st.markdown('<p class="section-kicker">Relative positioning</p>', unsafe_allow_html=True)
-                _render_efficiency_frontier(rated)
-                st.markdown('<p class="section-kicker">Factor comparison</p>', unsafe_allow_html=True)
-                _render_radar_chart(rated)
-                st.markdown('<p class="section-kicker">Advanced benchmark metrics</p>', unsafe_allow_html=True)
-                advanced = analytics_rated[[
-                    "scheme_name",
-                    "scheme_category",
-                    "beta",
-                    "jensens_alpha",
-                    "rolling_beat_rate",
-                    "high_consistency",
-                    "upside_capture",
-                    "downside_capture",
-                    "recovery_days",
-                    "ulcer_index",
-                ]].copy()
-                advanced = advanced.rename(columns={
-                    "scheme_name": "Fund",
-                    "scheme_category": "Category",
-                    "beta": "Beta",
-                    "jensens_alpha": "Jensen's Alpha (%)",
-                    "rolling_beat_rate": "3Y Beat Rate (%)",
-                    "high_consistency": "High-Consistency",
-                    "upside_capture": "Upside Capture (%)",
-                    "downside_capture": "Downside Capture (%)",
-                    "recovery_days": "Recovery Days",
-                    "ulcer_index": "Ulcer Index",
-                })
-                st.dataframe(
-                    advanced,
-                    width="stretch",
-                    hide_index=True,
-                    column_config={
-                        "Jensen's Alpha (%)": st.column_config.NumberColumn(format="%.2f %%"),
-                        "3Y Beat Rate (%)": st.column_config.NumberColumn(format="%.1f %%"),
-                        "Upside Capture (%)": st.column_config.NumberColumn(format="%.1f %%"),
-                        "Downside Capture (%)": st.column_config.NumberColumn(format="%.1f %%"),
-                        "Recovery Days": st.column_config.NumberColumn(format="%.0f"),
-                        "Ulcer Index": st.column_config.NumberColumn(format="%.2f"),
-                        "High-Consistency": st.column_config.CheckboxColumn(),
-                    },
-                )
-            st.markdown('<p class="section-kicker">Investment simulator</p>', unsafe_allow_html=True)
-            _render_growth_chart(peer_pool, histories)
-            st.markdown('<p class="section-kicker">Risk horizon</p>', unsafe_allow_html=True)
-            _render_drawdown_chart(peer_pool, histories)
-    with simulator_tab:
-        _render_investor_simulators(
-            peer_pool,
-            _current_weights(),
-            float(st.session_state["risk_free_rate"]) / 100,
-        )
-    with regulatory_tab:
-        _render_regulatory_intelligence(
-            peer_pool,
-            rated,
-            _current_weights(),
-            float(st.session_state["risk_free_rate"]) / 100,
-        )
+        # Lazy conditional rendering (Zero DOM bloat with smooth 60fps view-entrance animation)
+        st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+        if active_workspace == NAV_WORKSPACES[0]:
+            _render_mf_ratings_workspace(rated, histories, _current_weights(), peer_pool)
+        elif active_workspace == NAV_WORKSPACES[1]:
+            _render_simulators_workspace(peer_pool, _current_weights(), float(st.session_state["risk_free_rate"]) / 100)
+        elif active_workspace == NAV_WORKSPACES[2]:
+            _render_regulatory_workspace(peer_pool, rated, _current_weights(), float(st.session_state["risk_free_rate"]) / 100)
+        elif active_workspace == NAV_WORKSPACES[3]:
+            _render_stock_screener()
+        elif active_workspace == NAV_WORKSPACES[4]:
+            _render_search_and_pool()
+        st.markdown('</div>', unsafe_allow_html=True)
 
 
 def main() -> None:

@@ -128,8 +128,8 @@ def compute_sebi_liquidity_scores(metadata: pd.DataFrame) -> pd.DataFrame:
     days = scored["days_to_liquidate_50pct"]
     scored["stress_tier"] = np.select(
         [days < 5, days <= 15],
-        ["🟢 High Liquidity", "🟡 Moderate Liquidity"],
-        default="🔴 High Redemption Tail-Risk",
+        ["● High Liquidity", "● Moderate Liquidity"],
+        default="● Tail Risk",
     )
     return scored
 
