@@ -6,6 +6,7 @@ with ATR-based dynamic stop-loss and profit target levels.
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 from typing import Any
 
@@ -305,7 +306,7 @@ def _generate_synthetic_stock_data(
     return df_5m, df_daily, info
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=300, persist="disk", show_spinner=False)
 def _fetch_stock_raw_data(
     ticker: str,
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any], bool]:
@@ -748,23 +749,33 @@ def analyze_stock(ticker: str) -> dict[str, Any]:
     }
 
 
-def analyze_watchlist(tickers: list[str]) -> list[dict[str, Any]]:
-    """Scan a batch list of stock tickers across all three investment horizons."""
-    results = []
+def analyze_watchlist(tickers: list[str], max_workers: int = 8) -> list[dict[str, Any]]:
+    """Scan a batch list of stock tickers concurrently across all three investment horizons."""
+    formatted_tickers = []
     seen = set()
     for raw in tickers:
         formatted = format_ticker(raw)
-        if not formatted or formatted in seen:
-            continue
-        seen.add(formatted)
-        try:
-            res = analyze_stock(formatted)
-            results.append(res)
-        except Exception as err:
-            results.append(
-                {
-                    "ticker": formatted,
-                    "name": formatted,
+        if formatted and formatted not in seen:
+            seen.add(formatted)
+            formatted_tickers.append(formatted)
+
+    if not formatted_tickers:
+        return []
+
+    results_map: dict[str, dict[str, Any]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, len(formatted_tickers))) as executor:
+        future_to_ticker = {
+            executor.submit(analyze_stock, ticker): ticker
+            for ticker in formatted_tickers
+        }
+        for future in concurrent.futures.as_completed(future_to_ticker):
+            ticker = future_to_ticker[future]
+            try:
+                results_map[ticker] = future.result()
+            except Exception as err:
+                results_map[ticker] = {
+                    "ticker": ticker,
+                    "name": ticker,
                     "sector": "Unknown",
                     "current_price": 0.0,
                     "currency": "INR",
@@ -774,5 +785,5 @@ def analyze_watchlist(tickers: list[str]) -> list[dict[str, Any]]:
                     "long_term": {"score": 50.0, "rating": "Hold", "atr_stop_loss": 0.0, "atr_target": 0.0, "signals": {}, "summary": str(err)},
                     "error": str(err),
                 }
-            )
-    return results
+
+    return [results_map[ticker] for ticker in formatted_tickers if ticker in results_map]

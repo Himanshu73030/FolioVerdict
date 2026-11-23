@@ -5,3 +5,10 @@ backgroundColor = "#0B0F19"
 secondaryBackgroundColor = "#111827"
 textColor = "#F9FAFB"
 font = "sans serif"
+
+[server]
+enableWebsocketCompression = true
+fileWatcherType = "none"
+
+[browser]
+gatherUsageStats = false

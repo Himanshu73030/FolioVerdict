@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 from typing import Any
 
 import numpy as np
 import pandas as pd
 import requests
+from requests.adapters import HTTPAdapter
 import streamlit as st
+from urllib3.util.retry import Retry
 
 API_BASE_URL = "https://api.mfapi.in/mf"
 REQUEST_TIMEOUT = (5, 20)
@@ -56,6 +59,28 @@ _SCHEME_METADATA = {
     133839: {"name": "PGIM India Flexi Cap Fund - Direct Growth", "category": "Flexi Cap Fund", "base_nav": 19.5, "cagr": 0.170, "vol": 0.160},
 }
 
+_SESSION: requests.Session | None = None
+
+
+def _get_session() -> requests.Session:
+    """Return a thread-safe connection-pooled requests Session with automatic retries."""
+    global _SESSION
+    if _SESSION is None:
+        session = requests.Session()
+        adapter = HTTPAdapter(
+            pool_connections=16,
+            pool_maxsize=32,
+            max_retries=Retry(
+                total=2,
+                backoff_factor=0.2,
+                status_forcelist=[429, 500, 502, 503, 504],
+            ),
+        )
+        session.mount("https://", adapter)
+        session.mount("http://", adapter)
+        _SESSION = session
+    return _SESSION
+
 
 def _generate_synthetic_nav_history(scheme_code: int, lookback_years: int = 6) -> tuple[dict[str, Any], pd.DataFrame]:
     """Generate realistic high-fidelity daily NAV series for testing/offline scenarios."""
@@ -99,9 +124,10 @@ def _generate_synthetic_nav_history(scheme_code: int, lookback_years: int = 6) -
     return meta, df
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=86400, persist="disk", show_spinner=False)
 def _fetch_history_payload(scheme_code: int) -> dict[str, Any]:
-    response = requests.get(
+    session = _get_session()
+    response = session.get(
         f"{API_BASE_URL}/{int(scheme_code)}", timeout=REQUEST_TIMEOUT
     )
     response.raise_for_status()
@@ -111,7 +137,7 @@ def _fetch_history_payload(scheme_code: int) -> dict[str, Any]:
     return payload
 
 
-@st.cache_data(ttl=86400, show_spinner=False)
+@st.cache_data(ttl=86400, persist="disk", show_spinner=False)
 def search_schemes(query: str) -> list[dict[str, Any]]:
     """Search MFAPI for schemes, returning an empty list for a blank query."""
     normalized_query = query.strip()
@@ -119,7 +145,8 @@ def search_schemes(query: str) -> list[dict[str, Any]]:
         return []
 
     try:
-        response = requests.get(
+        session = _get_session()
+        response = session.get(
             f"{API_BASE_URL}/search",
             params={"q": normalized_query},
             timeout=REQUEST_TIMEOUT,
@@ -205,6 +232,34 @@ def fetch_scheme_history(
             "error": None,
             "is_fallback": True,
         }
+
+
+def fetch_schemes_parallel(
+    schemes: list[dict[str, Any]], lookback_years: int = 5, max_workers: int = 8
+) -> dict[int, dict[str, Any]]:
+    """Fetch NAV histories for multiple schemes concurrently using ThreadPoolExecutor."""
+    if not schemes:
+        return {}
+
+    results: dict[int, dict[str, Any]] = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(max_workers, len(schemes))) as executor:
+        future_to_code = {
+            executor.submit(fetch_scheme_history, int(fund["scheme_code"]), lookback_years): int(fund["scheme_code"])
+            for fund in schemes
+        }
+        for future in concurrent.futures.as_completed(future_to_code):
+            code = future_to_code[future]
+            try:
+                results[code] = future.result()
+            except Exception as e:
+                meta, history = _generate_synthetic_nav_history(code, lookback_years=lookback_years)
+                results[code] = {
+                    "meta": meta,
+                    "history": history,
+                    "error": str(e),
+                    "is_fallback": True,
+                }
+    return results
 
 
 def get_default_peer_group() -> list[dict[str, Any]]:

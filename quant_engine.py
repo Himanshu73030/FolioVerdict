@@ -354,3 +354,26 @@ def rate_funds(
         ascending=[False, True],
         na_position="last",
     ).reset_index(drop=True)
+
+
+def downsample_series(
+    df: pd.DataFrame | pd.Series, max_points: int = 300
+) -> pd.DataFrame | pd.Series:
+    """Downsample multi-year daily time series for lightweight Plotly rendering.
+
+    Resamples to evenly spaced points strictly for chart rendering,
+    guaranteeing boundary points (first and last observations) are preserved while
+    drastically cutting WebSocket payload size and browser main-thread parsing time.
+    """
+    if df is None:
+        return df
+    n = len(df)
+    if n <= max_points:
+        return df
+
+    indices = np.unique(np.linspace(0, n - 1, min(n, max_points), dtype=int))
+    if isinstance(df, pd.DataFrame):
+        return df.iloc[indices].reset_index(drop=True)
+    elif isinstance(df, pd.Series):
+        return df.iloc[indices]
+    return df
