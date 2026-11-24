@@ -57,6 +57,7 @@ NAV_WORKSPACES = [
     ":material/science: Simulators & Backtest",
     ":material/verified_user: Regulatory & Overlap",
     ":material/candlestick_chart: Live Stock Screener",
+    ":material/diamond: Metals & Commodities",
     ":material/tune: Manage Peer Pool",
 ]
 
@@ -3035,6 +3036,572 @@ def _render_regulatory_workspace(
     st.markdown('</div>', unsafe_allow_html=True)
 
 
+@st.fragment
+def _render_metals_workspace(
+    peer_pool: list[dict[str, Any]],
+    rated: pd.DataFrame,
+    histories: dict[int, pd.DataFrame],
+    rf_rate: float,
+) -> None:
+    from metals_engine import (
+        analyze_metals,
+        compute_diversification_metrics,
+        compute_gold_silver_ratio,
+        fetch_metals_bundle,
+        simulate_metal_allocation,
+    )
+
+    st.markdown(
+        """
+        <div class="workspace-header">
+          <div>
+            <h2 class="workspace-title">Metals &amp; Commodities Macro Engine</h2>
+            <p class="workspace-subtitle">Live global commodity conversion to INR (USDINR=X), Gold-to-Silver Ratio valuation, cross-asset crisis hedges, and equity blend optimization.</p>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    metals_view = st.segmented_control(
+        "Metals Sub-Workspace",
+        options=[
+            "Live Screener & Gold-Silver Ratio",
+            "Diversification & Equity Crash Hedge",
+            "Portfolio Blend Optimizer",
+        ],
+        default="Live Screener & Gold-Silver Ratio",
+        key="metals_sub_toggle",
+        label_visibility="collapsed",
+    )
+
+    try:
+        bundle = fetch_metals_bundle(lookback_years=5)
+    except Exception:
+        from metals_engine import _build_synthetic_bundle
+        bundle = _build_synthetic_bundle()
+
+    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+
+    if metals_view == "Live Screener & Gold-Silver Ratio":
+        lookback_col1, lookback_col2 = st.columns([3, 1])
+        with lookback_col2:
+            lookback_choice = st.segmented_control(
+                "Performance Horizon",
+                options=["1Y", "3Y", "5Y"],
+                default="3Y",
+                key="metals_lookback_choice",
+                label_visibility="collapsed",
+            )
+            if not lookback_choice:
+                lookback_choice = "3Y"
+
+        analyzed = analyze_metals(bundle, lookback=lookback_choice, rf_rate=rf_rate)
+        gsr = compute_gold_silver_ratio(bundle)
+
+        if analyzed.empty:
+            st.info("Commodity price feed is currently synchronizing.")
+            st.markdown('</div>', unsafe_allow_html=True)
+            return
+
+        gold_row = analyzed.loc[analyzed["Metal"] == "Gold"].iloc[0] if (analyzed["Metal"] == "Gold").any() else analyzed.iloc[0]
+        silver_row = analyzed.loc[analyzed["Metal"] == "Silver"].iloc[0] if (analyzed["Metal"] == "Silver").any() else analyzed.iloc[1]
+
+        gold_delta_str, gold_delta_cls = format_delta(gold_row["day_change_pct"], suffix="%")
+        silver_delta_str, silver_delta_cls = format_delta(silver_row["day_change_pct"], suffix="%")
+
+        def _pill_class(action: str) -> str:
+            if "Strong" in action:
+                return "rating-pill-strong-buy"
+            elif "Accumulate" in action:
+                return "rating-pill-buy"
+            elif "Hold" in action:
+                return "rating-pill-hold"
+            return "rating-pill-sell"
+
+        k1, k2, k3, k4 = st.columns(4)
+        with k1:
+            st.markdown(
+                f"""
+                <div class="stock-kpi-card qs-card-stagger-1">
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                    <div class="stock-kpi-title" style="margin:0">Gold (INR / 10g)</div>
+                    <span class="qs-icon-badge amber">{render_icon("gem", size=14, color="#F59E0B")}</span>
+                  </div>
+                  <div class="stock-kpi-val" style="color:#F9FAFB">{format_inr(gold_row['price_inr'], compact=False)}</div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
+                    <span class="{gold_delta_cls}" style="font-size:0.75rem">{gold_delta_str}</span>
+                    <span class="rating-pill {_pill_class(gold_row['action_signal'])}">{gold_row['action_signal']}</span>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with k2:
+            st.markdown(
+                f"""
+                <div class="stock-kpi-card qs-card-stagger-2">
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                    <div class="stock-kpi-title" style="margin:0">Silver (INR / 1kg)</div>
+                    <span class="qs-icon-badge slate">{render_icon("gem", size=14, color="#CBD5E1")}</span>
+                  </div>
+                  <div class="stock-kpi-val" style="color:#F9FAFB">{format_inr(silver_row['price_inr'], compact=False)}</div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
+                    <span class="{silver_delta_cls}" style="font-size:0.75rem">{silver_delta_str}</span>
+                    <span class="rating-pill {_pill_class(silver_row['action_signal'])}">{silver_row['action_signal']}</span>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with k3:
+            gsr_val = gsr.get("current_gsr", 80.0)
+            gsr_rank = gsr.get("percentile_rank", 50.0)
+            gsr_mean = gsr.get("mean_5y_gsr", 75.0)
+            gsr_zone = gsr.get("valuation_zone", "Balanced Zone")
+            st.markdown(
+                f"""
+                <div class="stock-kpi-card qs-card-stagger-3">
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                    <div class="stock-kpi-title" style="margin:0">Gold-to-Silver Ratio</div>
+                    <span class="qs-icon-badge cyan">{render_icon("scale", size=14, color="#22D3EE")}</span>
+                  </div>
+                  <div class="stock-kpi-val" style="color:#22D3EE">{gsr_val:.1f} <span style="font-size:0.78rem;color:#9CA3AF">GSR</span></div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
+                    <span style="font-size:0.72rem;color:#9CA3AF">{gsr_rank:.0f}th %ile · Mean {gsr_mean:.1f}</span>
+                    <span class="rating-pill rating-pill-buy" style="font-size:0.65rem">{gsr_zone.split('(')[0].strip()}</span>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with k4:
+            tailwind = gold_row["fx_tailwind"]
+            st.markdown(
+                f"""
+                <div class="stock-kpi-card qs-card-stagger-4">
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+                    <div class="stock-kpi-title" style="margin:0">INR FX Tailwind ({lookback_choice})</div>
+                    <span class="qs-icon-badge">{render_icon("trending_up", size=14, color="#10B981")}</span>
+                  </div>
+                  <div class="stock-kpi-val" style="color:#10B981">+{tailwind:.2f}% <span style="font-size:0.78rem;color:#6EE7B7">p.a.</span></div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
+                    <span style="font-size:0.72rem;color:#9CA3AF">INR {gold_row['cagr_inr']:.1f}% vs USD {gold_row['cagr_usd']:.1f}%</span>
+                    <span class="rating-pill rating-pill-strong-buy" style="font-size:0.65rem">Rupee Shield</span>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        st.markdown('<p class="section-kicker" style="margin-top:24px">Multi-Metal Rating Leaderboard</p>', unsafe_allow_html=True)
+        table_rows = []
+        for _, r in analyzed.iterrows():
+            trend_prefix = "▲" if r["trend_regime"] == "Uptrend" else ("▼" if r["trend_regime"] == "Downtrend" else "●")
+            table_rows.append({
+                "Metal": f"{r['Metal']} ({r['Unit']})",
+                "Role": r["Role"],
+                "Live Price (INR)": r["price_inr"],
+                "Day Delta (%)": r["day_change_pct"],
+                f"{lookback_choice} INR CAGR": r["cagr_inr"],
+                f"{lookback_choice} USD CAGR": r["cagr_usd"],
+                "FX Tailwind": r["fx_tailwind"],
+                "Volatility": r["volatility"],
+                "Sharpe": r["sharpe"],
+                "Max DD": r["max_drawdown"],
+                "Nifty Corr": r["nifty_corr"],
+                "Trend": f"{trend_prefix} {r['trend_regime']}",
+                "Rating Score": r["rating_score"],
+                "Action": r["action_signal"],
+            })
+        leaderboard_df = pd.DataFrame(table_rows)
+
+        st.dataframe(
+            leaderboard_df,
+            width="stretch",
+            hide_index=True,
+            column_config={
+                "Metal": st.column_config.TextColumn("Metal Universe", width="medium"),
+                "Role": st.column_config.TextColumn("Macro Role", width="medium"),
+                "Live Price (INR)": st.column_config.NumberColumn(format="₹%.2f"),
+                "Day Delta (%)": st.column_config.NumberColumn(format="%+.2f %%"),
+                f"{lookback_choice} INR CAGR": st.column_config.NumberColumn(format="%.2f %%"),
+                f"{lookback_choice} USD CAGR": st.column_config.NumberColumn(format="%.2f %%"),
+                "FX Tailwind": st.column_config.NumberColumn(format="%+.2f %%", help="Annualized return amplifier from USD/INR depreciation."),
+                "Volatility": st.column_config.NumberColumn(format="%.2f %%"),
+                "Sharpe": st.column_config.NumberColumn(format="%.2f"),
+                "Max DD": st.column_config.NumberColumn(format="%.2f %%"),
+                "Nifty Corr": st.column_config.NumberColumn(format="%.2f", help="Daily correlation with Nifty 50 benchmark."),
+                "Trend": st.column_config.TextColumn("Trend Regime", width="small"),
+                "Rating Score": st.column_config.ProgressColumn(
+                    "Investment Score",
+                    min_value=0,
+                    max_value=100,
+                    format="%.1f / 100",
+                    help="Multi-factor score: Trend (35%), Sharpe (30%), RSI Valuation (20%), Equity Diversification (15%).",
+                ),
+                "Action": st.column_config.TextColumn("Action Signal", width="small"),
+            },
+        )
+
+        st.markdown('<p class="section-kicker" style="margin-top:24px">Commodity Visual Diagnostics</p>', unsafe_allow_html=True)
+        chart_choice = st.segmented_control(
+            "Commodity Chart View",
+            options=[
+                "Gold-to-Silver Ratio Band",
+                "USD vs. INR Currency Hedge",
+                "NSE Metal ETF Trackers",
+            ],
+            default="Gold-to-Silver Ratio Band",
+            key="metals_chart_choice",
+            label_visibility="collapsed",
+        )
+
+        if chart_choice == "Gold-to-Silver Ratio Band":
+            gsr_series = gsr.get("gsr_series", pd.Series(dtype=float))
+            if not gsr_series.empty:
+                gsr_plot = downsample_series(gsr_series.reset_index().rename(columns={"index": "date", 0: "gsr"}), max_points=300)
+                fig_gsr = go.Figure()
+                fig_gsr.add_trace(
+                    go.Scatter(
+                        x=gsr_plot["date"],
+                        y=gsr_plot["gsr"],
+                        mode="lines",
+                        name="Gold-to-Silver Ratio (GSR)",
+                        line={"color": "#22D3EE", "width": 2.5, "shape": "spline"},
+                        hovertemplate="<b>GSR</b>: %{y:.2f}<br>Date: %{x|%d %b %Y}<extra></extra>",
+                    )
+                )
+                min_y = min(50.0, float(gsr_plot["gsr"].min()) - 5)
+                max_y = max(100.0, float(gsr_plot["gsr"].max()) + 5)
+                fig_gsr.add_hrect(
+                    y0=85.0, y1=max_y,
+                    fillcolor="rgba(16, 185, 129, 0.12)", line_width=0, layer="below",
+                    annotation_text="Silver Deep Value Zone (> 85)", annotation_position="top left",
+                    annotation_font={"color": "#34D399", "size": 10},
+                )
+                fig_gsr.add_hrect(
+                    y0=min_y, y1=65.0,
+                    fillcolor="rgba(245, 158, 11, 0.12)", line_width=0, layer="below",
+                    annotation_text="Gold Favored Zone (< 65)", annotation_position="bottom left",
+                    annotation_font={"color": "#FCD34D", "size": 10},
+                )
+                fig_gsr.add_hline(y=75.0, line_dash="dash", line_color="rgba(156, 163, 175, 0.4)", annotation_text="Historical Median ~75")
+                fig_gsr.add_hline(y=gsr["current_gsr"], line_dash="dot", line_color="#22D3EE", annotation_text=f"Current: {gsr['current_gsr']:.1f}")
+                fig_gsr.update_layout(
+                    title=f"Gold-to-Silver Ratio Valuation Horizon · {gsr.get('valuation_zone', '')}",
+                    xaxis_title="Date",
+                    yaxis_title="Ratio (Gold USD / Silver USD)",
+                    height=450,
+                )
+                st.plotly_chart(apply_modern_plotly_theme(fig_gsr), width="stretch", config=PLOTLY_CONFIG)
+
+        elif chart_choice == "USD vs. INR Currency Hedge":
+            fig_fx = go.Figure()
+            fig_fx.add_trace(go.Bar(x=analyzed["Metal"], y=analyzed["cagr_usd"], name=f"{lookback_choice} USD CAGR (%)", marker_color="#818CF8"))
+            fig_fx.add_trace(go.Bar(x=analyzed["Metal"], y=analyzed["cagr_inr"], name=f"{lookback_choice} INR CAGR (%)", marker_color="#10B981"))
+            fig_fx.update_layout(
+                title=f"USD vs. INR Compounded Returns ({lookback_choice} Lookback) · Rupee Depreciation Tailwind",
+                barmode="group",
+                xaxis_title="Commodity",
+                yaxis_title="CAGR (%)",
+                height=450,
+            )
+            st.plotly_chart(apply_modern_plotly_theme(fig_fx), width="stretch", config=PLOTLY_CONFIG)
+
+        elif chart_choice == "NSE Metal ETF Trackers":
+            etf_prices = bundle["etf_prices"]
+            if not etf_prices.empty:
+                fig_etf = go.Figure()
+                palette = ["#F59E0B", "#CBD5E1", "#22D3EE"]
+                for idx, col in enumerate(etf_prices.columns):
+                    s = etf_prices[col].dropna()
+                    if s.empty:
+                        continue
+                    rebased = (s / s.iloc[0]) * 10_000
+                    rebased_plot = downsample_series(rebased.reset_index().rename(columns={"index": "date", col: "val"}), max_points=300)
+                    fig_etf.add_trace(
+                        go.Scatter(
+                            x=rebased_plot["date"],
+                            y=rebased_plot["val"],
+                            mode="lines",
+                            name=col.replace(".NS", ""),
+                            line={"color": palette[idx % len(palette)], "width": 2.5, "shape": "spline"},
+                            hovertemplate=f"<b>{col.replace('.NS', '')}</b><br>Value: ₹%{{y:,.0f}}<extra></extra>",
+                        )
+                    )
+                fig_etf.update_layout(
+                    title="NSE Metal ETF Growth of ₹10,000 (INR Native Liquidity)",
+                    xaxis_title="Date",
+                    yaxis_title="Corpus Value (₹)",
+                    height=450,
+                )
+                st.plotly_chart(apply_modern_plotly_theme(fig_etf), width="stretch", config=PLOTLY_CONFIG)
+
+    elif metals_view == "Diversification & Equity Crash Hedge":
+        # Pull top mutual fund if available
+        top_mf_series = None
+        top_mf_name = "Top Mutual Fund"
+        if not rated.empty:
+            top_code = int(rated.iloc[0]["scheme_code"])
+            top_mf_name = _clean_scheme_name(str(rated.iloc[0]["scheme_name"]), max_chars=22)
+            mf_hist = histories.get(top_code)
+            if mf_hist is not None and not mf_hist.empty:
+                top_mf_series = mf_hist.set_index("date")["nav"]
+
+        div = compute_diversification_metrics(bundle, mf_nav_series=top_mf_series)
+        corr_matrix = div["correlation_matrix"]
+        crash_alpha = div["crash_alpha"]
+
+        st.markdown('<p class="section-kicker">Cross-Asset Correlation Heatmap</p>', unsafe_allow_html=True)
+        if not corr_matrix.empty:
+            fig_corr = go.Figure(
+                go.Heatmap(
+                    z=corr_matrix.to_numpy(),
+                    x=corr_matrix.columns,
+                    y=corr_matrix.index,
+                    text=np.round(corr_matrix.to_numpy(), 2),
+                    texttemplate="%{text:.2f}",
+                    zmin=-1.0,
+                    zmax=1.0,
+                    colorscale=[
+                        [0.0, "#10B981"],
+                        [0.35, "#065F46"],
+                        [0.5, "#111827"],
+                        [0.75, "#D97706"],
+                        [1.0, "#F43F5E"],
+                    ],
+                    colorbar={"title": "Correlation"},
+                    hovertemplate="%{y} vs %{x}: %{z:.2f}<extra></extra>",
+                )
+            )
+            fig_corr.update_layout(
+                title="Cross-Asset Daily Return Correlation (Deep Emerald Indicates Negative / Uncorrelated Hedge)",
+                height=450,
+            )
+            st.plotly_chart(apply_modern_plotly_theme(fig_corr), width="stretch", config=PLOTLY_CONFIG)
+
+        st.markdown('<p class="section-kicker" style="margin-top:24px">Equity Crash Shield Analysis</p>', unsafe_allow_html=True)
+        if crash_alpha:
+            crash_df = pd.DataFrame(list(crash_alpha.items()), columns=["Asset", "Avg_Return"]).sort_values("Avg_Return", ascending=True)
+            colors = ["#10B981" if ret > 0 else "#F43F5E" for ret in crash_df["Avg_Return"]]
+            fig_crash = go.Figure(
+                go.Bar(
+                    y=crash_df["Asset"],
+                    x=crash_df["Avg_Return"],
+                    orientation="h",
+                    marker_color=colors,
+                    text=[f"{val:+.2f}%" for val in crash_df["Avg_Return"]],
+                    textposition="auto",
+                    hovertemplate="<b>%{y}</b><br>Average Return in Crash Months: %{x:+.2f}%<extra></extra>",
+                )
+            )
+            fig_crash.add_vline(x=0.0, line_dash="dash", line_color="rgba(156, 163, 175, 0.5)")
+            fig_crash.update_layout(
+                title="Average Monthly Return During Nifty 50 Crash Months (Nifty < -2%) · Safe Haven vs. Cyclical Drag",
+                xaxis_title="Average Return in Nifty Crash Months (%)",
+                height=420,
+            )
+            st.plotly_chart(apply_modern_plotly_theme(fig_crash), width="stretch", config=PLOTLY_CONFIG)
+
+            n_crash_months = len(div.get("crash_months", []))
+            st.caption(
+                f"Historical test across {n_crash_months} calendar months where Nifty 50 declined by more than -2.0%. "
+                "Assets with positive returns (emerald) acted as genuine safe-haven crisis shock absorbers, "
+                "while assets with negative returns (rose) exhibited pro-cyclical industrial drawdown."
+            )
+
+    elif metals_view == "Portfolio Blend Optimizer":
+        st.markdown('<p class="section-kicker">Multi-Asset Allocation Architecture</p>', unsafe_allow_html=True)
+
+        eq_options = ["Nifty 50 (^NSEI)"]
+        code_to_name = {}
+        for fund in peer_pool:
+            code = int(fund["scheme_code"])
+            label = f"{fund['scheme_name']} ({code})"
+            eq_options.append(label)
+            code_to_name[label] = code
+
+        ctrl_col1, ctrl_col2 = st.columns([2, 1])
+        with ctrl_col1:
+            selected_eq_label = st.selectbox(
+                "Core Equity Asset Base",
+                options=eq_options,
+                index=0,
+                key="metals_blend_eq_base",
+                help="Select either Nifty 50 index or a fund from your active mutual fund pool.",
+            )
+        with ctrl_col2:
+            st.write("")
+            st.write("")
+            rebalance_toggle = st.toggle("Rebalance Annually", value=True, key="metals_blend_rebal")
+
+        slider_col1, slider_col2, slider_col3 = st.columns(3)
+        with slider_col1:
+            gold_w = st.slider("Gold % (Safe Haven)", min_value=0, max_value=50, value=15, step=1, key="metals_gold_w")
+        with slider_col2:
+            silver_w = st.slider("Silver % (Monetary-Industrial)", min_value=0, max_value=30, value=5, step=1, key="metals_silver_w")
+        with slider_col3:
+            ind_w = st.slider("Copper / Platinum % (Macro)", min_value=0, max_value=20, value=0, step=1, key="metals_ind_w")
+
+        equity_w = max(0, 100 - gold_w - silver_w - ind_w)
+        st.caption(f"Portfolio Weights: **Equity: {equity_w}%** · **Gold: {gold_w}%** · **Silver: {silver_w}%** · **Industrial: {ind_w}%** (Total: 100%)")
+
+        # Extract selected equity series
+        selected_mf_nav = None
+        if selected_eq_label != "Nifty 50 (^NSEI)":
+            c = code_to_name.get(selected_eq_label)
+            if c and c in histories and not histories[c].empty:
+                selected_mf_nav = histories[c].set_index("date")["nav"]
+
+        sim = simulate_metal_allocation(
+            bundle,
+            equity_weight=float(equity_w),
+            gold_weight=float(gold_w),
+            silver_weight=float(silver_w),
+            industrial_weight=float(ind_w),
+            rebalance=rebalance_toggle,
+            mf_nav_series=selected_mf_nav,
+            rf_rate=rf_rate,
+        )
+
+        b_stats = sim["baseline"]
+        d_stats = sim["blend"]
+        delta = sim["delta"]
+
+        kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+        cagr_d_str, cagr_d_cls = format_delta(delta["cagr"], suffix="%")
+        vol_d_str, vol_d_cls = format_delta(delta["vol"], suffix="%")
+        sharpe_d_str, sharpe_d_cls = format_delta(delta["sharpe"], suffix="")
+        dd_cushion = abs(delta["max_dd"]) if delta["max_dd"] > 0 else -abs(delta["max_dd"])
+        dd_d_str, dd_d_cls = format_delta(dd_cushion, suffix="% pts")
+
+        with kpi1:
+            st.markdown(
+                f"""
+                <div class="stock-kpi-card qs-card-stagger-1">
+                  <div class="stock-kpi-title">Portfolio CAGR</div>
+                  <div class="stock-kpi-val" style="color:#F9FAFB">{d_stats['cagr']:.2f}%</div>
+                  <div class="{cagr_d_cls}" style="font-size:0.75rem;margin-top:4px">{cagr_d_str} vs Baseline</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with kpi2:
+            st.markdown(
+                f"""
+                <div class="stock-kpi-card qs-card-stagger-2">
+                  <div class="stock-kpi-title">Annualized Volatility</div>
+                  <div class="stock-kpi-val" style="color:#22D3EE">{d_stats['vol']:.2f}%</div>
+                  <div class="{vol_d_cls}" style="font-size:0.75rem;margin-top:4px">{vol_d_str} vs Baseline</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with kpi3:
+            st.markdown(
+                f"""
+                <div class="stock-kpi-card qs-card-stagger-3">
+                  <div class="stock-kpi-title">Sharpe Ratio</div>
+                  <div class="stock-kpi-val" style="color:#10B981">{d_stats['sharpe']:.2f}</div>
+                  <div class="{sharpe_d_cls}" style="font-size:0.75rem;margin-top:4px">{sharpe_d_str} vs Baseline</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with kpi4:
+            st.markdown(
+                f"""
+                <div class="stock-kpi-card qs-card-stagger-4">
+                  <div class="stock-kpi-title">Max Drawdown Cushion</div>
+                  <div class="stock-kpi-val" style="color:#FDA4AF">{d_stats['max_dd']:.2f}%</div>
+                  <div class="{dd_d_cls}" style="font-size:0.75rem;margin-top:4px">{dd_d_str} Saved</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        st.markdown('<p class="section-kicker" style="margin-top:24px">Wealth Trajectory &amp; Underwater Drawdown Horizon</p>', unsafe_allow_html=True)
+        g_base = downsample_series(sim["growth_baseline"], max_points=300)
+        g_blend = downsample_series(sim["growth_blend"], max_points=300)
+        dd_base = downsample_series(sim["drawdown_baseline"], max_points=300)
+        dd_blend = downsample_series(sim["drawdown_blend"], max_points=300)
+
+        fig_sim = make_subplots(
+            rows=2, cols=1,
+            shared_xaxes=True,
+            vertical_spacing=0.06,
+            row_heights=[0.68, 0.32],
+        )
+        fig_sim.add_trace(
+            go.Scatter(
+                x=g_base["date"],
+                y=g_base["value"],
+                mode="lines",
+                name="100% Equity Baseline",
+                line={"color": "#94A3B8", "width": 2, "dash": "dash"},
+                hovertemplate="Baseline: ₹%{y:.1f}<extra></extra>",
+            ),
+            row=1, col=1,
+        )
+        fig_sim.add_trace(
+            go.Scatter(
+                x=g_blend["date"],
+                y=g_blend["value"],
+                mode="lines",
+                name="Diversified Equity + Metals Blend",
+                line={"color": "#10B981", "width": 2.8, "shape": "spline"},
+                fill="tozeroy",
+                fillcolor="rgba(16, 185, 129, 0.08)",
+                hovertemplate="Blend: ₹%{y:.1f}<extra></extra>",
+            ),
+            row=1, col=1,
+        )
+        fig_sim.add_trace(
+            go.Scatter(
+                x=dd_base["date"],
+                y=dd_base["drawdown"],
+                mode="lines",
+                name="Equity Drawdown (%)",
+                line={"color": "#94A3B8", "width": 1.5, "dash": "dash"},
+                hovertemplate="Baseline DD: %{y:.2f}%<extra></extra>",
+            ),
+            row=2, col=1,
+        )
+        fig_sim.add_trace(
+            go.Scatter(
+                x=dd_blend["date"],
+                y=dd_blend["drawdown"],
+                mode="lines",
+                name="Blend Drawdown (%)",
+                line={"color": "#F43F5E", "width": 2, "shape": "spline"},
+                fill="tozeroy",
+                fillcolor="rgba(244, 63, 94, 0.10)",
+                hovertemplate="Blend DD: %{y:.2f}%<extra></extra>",
+            ),
+            row=2, col=1,
+        )
+        fig_sim.update_layout(
+            title="Equity vs. Multi-Asset Metal Allocation Growth & Drawdown Overlay",
+            height=520,
+        )
+        st.plotly_chart(apply_modern_plotly_theme(fig_sim), width="stretch", config=PLOTLY_CONFIG)
+
+        with st.expander("Indian Metal Investment & Tax Guide (FY 2026–27)", expanded=False, icon=":material/info:"):
+            st.markdown(
+                """
+                | Investment Vehicle | Minimum Holding Period for LTCG | Capital Gains Tax Rate (FY 2026–27) | Goods & Services Tax (GST) | Demat / Storage Friction | Liquidity & Ease |
+                | :--- | :--- | :--- | :--- | :--- | :--- |
+                | **Listed Gold / Silver ETFs** | **12 Months** | **12.5% flat** (no indexation, no ₹1.25L exemption) | **Zero (0%)** | Zero locker charges; AMC TER ~0.35–0.55% | T+1 standard equity market execution on NSE/BSE |
+                | **Metal Mutual Fund FoFs** | **24 Months** | **12.5% flat** (treated as unlisted/fund-of-funds) | **Zero (0%)** | Underlying ETF TER + FoF TER (0.1–0.3%) | Daily NAV buy/redeem via AMC |
+                | **Physical Bullion (Coins/Bars)** | **24 Months** | **12.5% flat** | **3.0% GST** on purchase + making spread | Bank locker charges + purity verification spread | Physical dealer discount (2–5% bid-ask spread) |
+                | **Sovereign Gold Bonds (SGB)** | **8 Years to Maturity** | **0.0% (Exempt)** if held to 8Y RBI redemption | **Zero (0%)** | Nil; earns +2.50% annual coupon | Secondary market trading subject to liquidity discount |
+                """
+            )
+
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
 def _dashboard_fragment() -> None:
     with st.sidebar:
         st.markdown('<p class="section-kicker">Portfolio lens</p>', unsafe_allow_html=True)
@@ -3202,6 +3769,8 @@ def _dashboard_fragment() -> None:
         elif active_workspace == NAV_WORKSPACES[3]:
             _render_stock_screener()
         elif active_workspace == NAV_WORKSPACES[4]:
+            _render_metals_workspace(peer_pool, rated, histories, float(st.session_state["risk_free_rate"]) / 100)
+        elif active_workspace == NAV_WORKSPACES[5]:
             _render_search_and_pool()
         st.markdown('</div>', unsafe_allow_html=True)
 
