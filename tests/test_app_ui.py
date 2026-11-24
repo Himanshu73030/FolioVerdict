@@ -11,6 +11,7 @@ EXPECTED_RAW_WORKSPACES = [
     ":material/science: Simulators & Backtest",
     ":material/verified_user: Regulatory & Overlap",
     ":material/candlestick_chart: Live Stock Screener",
+    ":material/diamond: Metals & Commodities",
     ":material/tune: Manage Peer Pool",
 ]
 
@@ -19,6 +20,7 @@ EXPECTED_OPTION_LABELS = [
     "Simulators & Backtest",
     "Regulatory & Overlap",
     "Live Stock Screener",
+    "Metals & Commodities",
     "Manage Peer Pool",
 ]
 
@@ -67,6 +69,11 @@ def test_lazy_conditional_navigation_all_workspaces():
             # Screener dataframe should be rendered in the DOM
             assert len(at.dataframe) >= 1
         elif workspace == EXPECTED_RAW_WORKSPACES[4]:
+            # Metals sub-toggle and dataframe should exist
+            metals_sub = [sc for sc in at.segmented_control if sc.key == "metals_sub_toggle"]
+            assert len(metals_sub) == 1
+            assert len(at.dataframe) >= 1
+        elif workspace == EXPECTED_RAW_WORKSPACES[5]:
             # Search form / buttons exist in peer pool management
             assert len(at.form) >= 1
         elif workspace == EXPECTED_RAW_WORKSPACES[1]:

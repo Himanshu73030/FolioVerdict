@@ -129,6 +129,30 @@ SVG_PATHS: dict[str, str] = {
     "sparkles": (
         '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />'
     ),
+    # Gem / Diamond for Metals workspace header
+    "gem": (
+        '<path d="M6 3h12l4 6-10 13L2 9z" />'
+        '<path d="M11 3l1 6h10" />'
+        '<path d="M2 9h20" />'
+        '<path d="M13 3l-1 6H2" />'
+    ),
+    # Scale / Balance for Gold-Silver Ratio
+    "scale": (
+        '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />'
+        '<path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z" />'
+        '<path d="M7 21h10" />'
+        '<path d="M12 3v18" />'
+        '<path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2" />'
+    ),
+    # Shield for Crash Hedge / Safe Haven analysis
+    "shield": (
+        '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />'
+    ),
+    # Pie Chart for Allocation Optimizer
+    "pie_chart": (
+        '<path d="M21.21 15.89A10 10 0 1 1 8 2.83" />'
+        '<path d="M22 12A10 10 0 0 0 12 2v10z" />'
+    ),
 }
 
 
