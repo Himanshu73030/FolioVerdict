@@ -139,6 +139,17 @@ STOCK_METADATA: dict[str, dict[str, Any]] = {
         "pb": 4.8,
         "de": 320.0,
     },
+    "IDEA.NS": {
+        "name": "Vodafone Idea Limited",
+        "sector": "Telecommunications",
+        "base_price": 7.8,
+        "roe": -0.45,
+        "margin": -0.28,
+        "growth": -0.08,
+        "pe": -5.0,
+        "pb": -1.2,
+        "de": 850.0,
+    },
 }
 
 

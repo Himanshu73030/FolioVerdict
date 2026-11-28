@@ -53,12 +53,13 @@ PLOTLY_CONFIG = {
 }
 
 NAV_WORKSPACES = [
-    ":material/leaderboard: MF Ratings & Analytics",
-    ":material/science: Simulators & Backtest",
-    ":material/verified_user: Regulatory & Overlap",
-    ":material/candlestick_chart: Live Stock Screener",
-    ":material/diamond: Metals & Commodities",
-    ":material/tune: Manage Peer Pool",
+    ":material/leaderboard: Ratings",
+    ":material/science: Simulate",
+    ":material/verified_user: Risk",
+    ":material/candlestick_chart: Stocks",
+    ":material/diamond: Metals",
+    ":material/account_balance_wallet: Portfolio",
+    ":material/tune: Pool",
 ]
 
 PRESETS = {
@@ -83,6 +84,12 @@ PRESETS = {
         "max_drawdown": 10,
         "expense_ratio": 5,
     },
+}
+RISK_PROFILE_LABELS = {
+    "Conservative": "Safe",
+    "Balanced": "Balanced",
+    "Aggressive": "Growth",
+    "Custom": "Custom",
 }
 WEIGHT_LABELS = {
     "rolling_return": "3Y Rolling Return",
@@ -128,14 +135,23 @@ def _initialize_session() -> None:
     st.session_state.setdefault("regulatory_holdings_upload", None)
     st.session_state.setdefault("regulatory_liquidity_metadata", None)
     st.session_state.setdefault("regulatory_holdings", None)
+    st.session_state.setdefault("audited_raw_holdings", None)
+    st.session_state.setdefault("portfolio_audit_res", None)
     if "stock_watchlist" not in st.session_state:
         st.session_state["stock_watchlist"] = list(DEFAULT_WATCHLIST)
     if "scanned_stocks" not in st.session_state:
         st.session_state["scanned_stocks"] = []
     if "selected_screener_ticker" not in st.session_state:
         st.session_state["selected_screener_ticker"] = DEFAULT_WATCHLIST[0]
-    if "active_nav_workspace" not in st.session_state:
-        st.session_state["active_nav_workspace"] = NAV_WORKSPACES[0]
+    if "last_active_workspace" not in st.session_state:
+        st.session_state["last_active_workspace"] = NAV_WORKSPACES[0]
+
+
+def _guard_workspace_nav() -> None:
+    if st.session_state.get("active_workspace_nav") is None:
+        st.session_state["active_workspace_nav"] = st.session_state.get(
+            "last_active_workspace", NAV_WORKSPACES[0]
+        )
 
 
 def _inject_styles() -> None:
@@ -162,13 +178,354 @@ def _inject_styles() -> None:
         .tabular-nums, .mini-value, .score-value, .stock-kpi-val, .summary-main, [data-testid="stDataFrame"], [data-testid="stMetricValue"] {
             font-variant-numeric: tabular-nums;
         }
-        [data-testid="stAppViewContainer"] > .main .block-container {
-            padding-top: 1.2rem;
-            padding-bottom: 2.5rem;
-            max-width: 1540px;
+        [data-testid="stVerticalBlock"] > [data-testid="stElementContainer"]:has(style) {
+            display: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
+        }
+        [data-testid="stMainBlockContainer"],
+        [data-testid="stAppViewContainer"] [data-testid="stMainBlockContainer"],
+        [data-testid="stAppViewContainer"] > section[data-testid="stMain"] [data-testid="stMainBlockContainer"],
+        .block-container {
+            padding-top: 0 !important;
+            padding-bottom: 2rem !important;
+            padding-left: 2rem !important;
+            padding-right: 2rem !important;
+            max-width: 100% !important;
         }
         [data-testid="stAppViewContainer"] { background: #0b0f19; }
         [data-testid="stSidebar"] { background: #0e1420; border-right: 1px solid var(--line); }
+        section[data-testid="stSidebar"][data-collapsed="false"],
+        section[data-testid="stSidebar"][aria-expanded="true"] {
+            width: 305px !important;
+            min-width: 305px !important;
+            max-width: 305px !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] {
+            padding-left: 1rem !important;
+            padding-right: 1rem !important;
+        }
+
+        /* --- Clean Top Chrome (Keep Sidebar Toggle Clickable) --- */
+        [data-testid="stAppDeployButton"],
+        [data-testid="stDeployButton"],
+        .stAppDeployButton,
+        [data-testid="stToolbarActions"],
+        [data-testid="stDecoration"],
+        [data-testid="stStatusWidget"],
+        [data-testid="stMainMenu"],
+        #MainMenu,
+        footer {
+            display: none !important;
+            visibility: hidden !important;
+        }
+        header[data-testid="stHeader"] {
+            background: transparent !important;
+            height: 0 !important;
+            min-height: 0 !important;
+            overflow: visible !important;
+            pointer-events: none !important;
+            z-index: 1001 !important;
+        }
+        [data-testid="stToolbar"] {
+            background: transparent !important;
+            height: 0 !important;
+            min-height: 0 !important;
+            padding: 0 !important;
+            overflow: visible !important;
+            pointer-events: none !important;
+        }
+        [data-testid="stExpandSidebarButton"],
+        [data-testid="collapsedControl"] {
+            position: fixed !important;
+            top: 9px !important;
+            left: 12px !important;
+            height: 36px !important;
+            min-height: 36px !important;
+            width: 36px !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            padding: 0 !important;
+            z-index: 1002 !important;
+            pointer-events: auto !important;
+        }
+        [data-testid="stSidebarCollapseButton"] {
+            pointer-events: auto !important;
+        }
+
+        /* --- True Edge-to-Edge Sticky Command Navbar --- */
+        .st-key-qs_top_header {
+            position: sticky !important;
+            top: 0 !important;
+            z-index: 999 !important;
+            display: flex !important;
+            align-items: center !important;
+            min-height: 54px !important;
+            box-sizing: border-box !important;
+            max-width: none !important;
+            margin: 0 -2rem 1.25rem -2rem !important;
+            width: calc(100% + 4rem) !important;
+            padding: 0.45rem 1rem 0.45rem 3.25rem !important;
+            background: rgba(11, 15, 25, 0.98) !important;
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: none !important;
+            border-radius: 0 !important;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.09) !important;
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35) !important;
+        }
+        /* Reclaim left padding when sidebar is open (data-collapsed="false" in Streamlit 1.66+) */
+        [data-testid="stAppViewContainer"]:has([data-testid="stSidebar"][data-collapsed="false"]) .st-key-qs_top_header,
+        [data-testid="stAppViewContainer"]:has(section[data-testid="stSidebar"][aria-expanded="true"]) .st-key-qs_top_header {
+            padding-left: 0.85rem !important;
+            padding-right: 0.85rem !important;
+        }
+        /* Outer 3-Zone Flex Bar: Auto | 1fr (bounded/scrollable) | Auto */
+        .st-key-qs_top_header [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(3)) {
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            gap: 0.5rem !important;
+            width: 100% !important;
+        }
+        .st-key-qs_top_header [data-testid="stColumn"] {
+            display: flex !important;
+            align-items: center !important;
+        }
+        .st-key-qs_top_header [data-testid="stColumn"] > div,
+        .st-key-qs_top_header [data-testid="stColumn"] [data-testid="stVerticalBlock"],
+        .st-key-qs_top_header [data-testid="stColumn"] [data-testid="stElementContainer"],
+        .st-key-qs_top_header [data-testid="stMarkdown"],
+        .st-key-qs_top_header [data-testid="stMarkdownContainer"] {
+            display: flex !important;
+            align-items: center !important;
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
+            padding-top: 0 !important;
+            padding-bottom: 0 !important;
+            gap: 0 !important;
+        }
+        .st-key-qs_top_header [data-testid="stMarkdownContainer"] p {
+            margin: 0 !important;
+            line-height: 1 !important;
+        }
+        .st-key-qs_top_header [data-testid="stWidgetLabel"] {
+            display: none !important;
+        }
+        .st-key-qs_top_header svg {
+            display: block !important;
+        }
+        .qs-live-dot {
+            box-shadow: 0 0 8px #10B981;
+            animation: qsPulse 2s infinite ease-in-out;
+        }
+        /* Zone 1: Brand Lockup — never shrink or get overlapped */
+        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1) {
+            flex: 0 0 auto !important;
+            width: auto !important;
+            min-width: max-content !important;
+            max-width: max-content !important;
+        }
+        /* Zone 2: Center Pill Rail — left-anchored fallback with margin-inline:auto safe centering */
+        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
+            flex: 1 1 0% !important;
+            width: auto !important;
+            min-width: 0 !important;
+            overflow: hidden !important;
+            justify-content: flex-start !important;
+        }
+        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) > div,
+        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) [data-testid="stVerticalBlock"],
+        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) [data-testid="stElementContainer"] {
+            width: 100% !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            justify-content: flex-start !important;
+            overflow: hidden !important;
+        }
+        .st-key-qs_top_header [data-testid="stButtonGroup"],
+        .st-key-qs_top_header [data-testid="stSegmentedControl"] {
+            display: flex !important;
+            justify-content: flex-start !important;
+            align-items: center !important;
+            width: max-content !important;
+            max-width: 100% !important;
+            min-width: 0 !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            overflow: hidden !important;
+        }
+        .st-key-qs_top_header [data-testid="stButtonGroup"] > div:not([data-testid="stWidgetLabel"]),
+        .st-key-qs_top_header [data-testid="stButtonGroup"] [role="radiogroup"],
+        .st-key-qs_top_header [data-baseweb="button-group"] {
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            justify-content: flex-start !important;
+            width: max-content !important;
+            max-width: 100% !important;
+            min-height: 34px !important;
+            height: 36px !important;
+            margin-left: auto !important;
+            margin-right: auto !important;
+            overflow-x: auto !important;
+            overflow-y: hidden !important;
+            scrollbar-width: none !important;
+            -ms-overflow-style: none !important;
+            padding: 0 !important;
+            margin-block: 0 !important;
+            gap: 0 !important;
+            -webkit-mask-image: none !important;
+            mask-image: none !important;
+        }
+        .st-key-qs_top_header [data-testid="stButtonGroup"]::-webkit-scrollbar,
+        .st-key-qs_top_header [data-testid="stButtonGroup"] > div::-webkit-scrollbar,
+        .st-key-qs_top_header [data-testid="stButtonGroup"] [role="radiogroup"]::-webkit-scrollbar,
+        .st-key-qs_top_header [data-baseweb="button-group"]::-webkit-scrollbar {
+            display: none !important;
+        }
+        .st-key-qs_top_header [data-testid="stButtonGroup"] button,
+        .st-key-qs_top_header [data-baseweb="button-group"] button {
+            padding: 0.25rem 0.48rem !important;
+            min-height: 34px !important;
+            height: 34px !important;
+            font-size: 12px !important;
+            gap: 0.25rem !important;
+            white-space: nowrap !important;
+            display: inline-flex !important;
+           align-items: center !important;
+            justify-content: center !important;
+            flex-shrink: 0 !important;
+            min-width: auto !important;
+        }
+        .st-key-qs_top_header [data-testid="stButtonGroup"] button p,
+        .st-key-qs_top_header [data-baseweb="button-group"] button p {
+            font-size: 12px !important;
+            margin: 0 !important;
+            line-height: 1 !important;
+        }
+        .st-key-qs_top_header [data-testid="stButtonGroup"] button [data-testid="stIconMaterial"],
+        .st-key-qs_top_header [data-testid="stButtonGroup"] button span[translate="no"],
+        .st-key-qs_top_header [data-baseweb="button-group"] button span[translate="no"] {
+            font-size: 15px !important;
+        }
+        .st-key-qs_top_header [data-testid="stButtonGroup"] button[data-selected]:not([data-disabled]),
+        .st-key-qs_top_header [data-testid="stButtonGroup"] button[aria-checked="true"],
+        .st-key-qs_top_header [data-baseweb="button-group"] button[data-selected]:not([data-disabled]) {
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), #1e293b) !important;
+            color: #34d399 !important;
+            border-color: #10b981 !important;
+        }
+        /* Zone 3: Right PDF & Refresh Actions — fixed natural width, pinned right */
+        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(3) {
+            flex: 0 0 auto !important;
+            width: auto !important;
+            min-width: max-content !important;
+            max-width: max-content !important;
+            margin-left: auto !important;
+            justify-content: flex-end !important;
+        }
+        .st-key-qs_header_actions {
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            justify-content: flex-end !important;
+            gap: 0.35rem !important;
+            width: auto !important;
+            min-width: max-content !important;
+        }
+        .st-key-qs_header_actions > [data-testid="stElementContainer"] {
+            flex: 0 0 auto !important;
+            width: auto !important;
+            min-width: max-content !important;
+        }
+        .st-key-qs_top_header [data-testid="stButton"],
+        .st-key-qs_top_header [data-testid="stPopover"] {
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: flex-end !important;
+            width: auto !important;
+        }
+        .st-key-qs_top_header [data-testid="stButton"] button,
+        .st-key-qs_top_header [data-testid="stPopover"] button {
+            min-height: 34px !important;
+            height: 34px !important;
+            width: auto !important;
+            min-width: 34px !important;
+            padding: 0.25rem 0.45rem !important;
+            border-radius: 9px !important;
+            background: rgba(17, 24, 39, 0.75) !important;
+            border: 1px solid rgba(255, 255, 255, 0.1) !important;
+            display: inline-flex !important;
+            align-items: center !important;
+            justify-content: center !important;
+            white-space: nowrap !important;
+        }
+        .st-key-qs_top_header [data-testid="stButton"] button:hover,
+        .st-key-qs_top_header [data-testid="stPopover"] button:hover {
+            border-color: rgba(16, 185, 129, 0.45) !important;
+            background: rgba(16, 185, 129, 0.12) !important;
+        }
+        @media (max-width: 1180px) {
+            .st-key-qs_top_header .qs-brand-text {
+                display: none !important;
+            }
+            .st-key-qs_top_header [data-testid="stButtonGroup"] button,
+            .st-key-qs_top_header [data-baseweb="button-group"] button {
+                padding: 0.2rem 0.35rem !important;
+            }
+        }
+
+        /* --- Sidebar Single-Row Risk Profile Strip --- */
+        section[data-testid="stSidebar"] [data-testid="stButtonGroup"] [role="radiogroup"],
+        section[data-testid="stSidebar"] [data-baseweb="button-group"] {
+            display: flex !important;
+            flex-wrap: nowrap !important;
+            width: 100% !important;
+            gap: 0 !important;
+            overflow: visible !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stButtonGroup"] button,
+        section[data-testid="stSidebar"] [data-baseweb="button-group"] button {
+            flex: 1 1 auto !important;
+            min-width: fit-content !important;
+            padding: 0.3rem 0.4rem !important;
+            min-height: 34px !important;
+            height: 34px !important;
+            white-space: nowrap !important;
+            justify-content: center !important;
+            border-radius: 0 !important;
+            border-width: 1px !important;
+            margin-right: -1px !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stButtonGroup"] button:first-of-type,
+        section[data-testid="stSidebar"] [data-baseweb="button-group"] button:first-of-type {
+            border-radius: 8px 0 0 8px !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stButtonGroup"] button:last-of-type,
+        section[data-testid="stSidebar"] [data-baseweb="button-group"] button:last-of-type {
+            border-radius: 0 8px 8px 0 !important;
+            margin-right: 0 !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stButtonGroup"] button[data-selected]:not([data-disabled]),
+        section[data-testid="stSidebar"] [data-testid="stButtonGroup"] button[aria-checked="true"],
+        section[data-testid="stSidebar"] [data-baseweb="button-group"] button[data-selected]:not([data-disabled]) {
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), #1e293b) !important;
+            color: #34d399 !important;
+            border-color: #10b981 !important;
+            z-index: 2 !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stButtonGroup"] button div,
+        section[data-testid="stSidebar"] [data-testid="stButtonGroup"] button p,
+        section[data-testid="stSidebar"] [data-baseweb="button-group"] button div,
+        section[data-testid="stSidebar"] [data-baseweb="button-group"] button p {
+            font-size: 12px !important;
+            margin: 0 !important;
+            line-height: 1 !important;
+            overflow: visible !important;
+            text-overflow: clip !important;
+        }
 
         /* --- 60fps GPU-Composited Keyframe Animations --- */
         @keyframes qsViewEnter {
@@ -312,6 +669,13 @@ def _inject_styles() -> None:
             border-radius: 999px;
             padding: 3px;
             gap: 3px;
+            flex-wrap: nowrap !important;
+            overflow-x: auto;
+            scrollbar-width: none;
+            -ms-overflow-style: none;
+        }
+        div[data-testid="stSegmentedControl"] [data-baseweb="button-group"]::-webkit-scrollbar {
+            display: none;
         }
         div[data-testid="stSegmentedControl"] button {
             border-radius: 999px !important;
@@ -319,9 +683,11 @@ def _inject_styles() -> None:
             background: transparent !important;
             color: #9ca3af !important;
             font-weight: 600 !important;
-            font-size: 0.82rem !important;
-            padding: 6px 14px !important;
-            min-height: 38px !important;
+            font-size: 0.79rem !important;
+            padding: 5px 11px !important;
+            min-height: 36px !important;
+            white-space: nowrap !important;
+            flex-shrink: 0 !important;
             transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease, transform 120ms ease !important;
             will-change: transform;
         }
@@ -461,8 +827,8 @@ def _inject_styles() -> None:
             border-top: 1px solid var(--line);
             padding-top: 10px;
         }
-        .mini-label { color: #9ca3af; font-size: 0.62rem; font-weight: 600; text-transform: uppercase; }
-        .mini-value { margin-top: 2px; font-size: 0.78rem; font-weight: 700; }
+        .mini-label { display: block; color: #9ca3af; font-size: 0.62rem; font-weight: 600; text-transform: uppercase; }
+        .mini-value { display: block; margin-top: 2px; font-size: 0.78rem; font-weight: 700; }
 
         /* Semantic metric colors with high contrast (>= 4.5:1) */
         .metric-pill-pos { color: #34d399 !important; font-weight: 700; }
@@ -3602,15 +3968,659 @@ def _render_metals_workspace(
     st.markdown('</div>', unsafe_allow_html=True)
 
 
+@st.fragment
+def _render_portfolio_audit_workspace(
+    weights: dict[str, float],
+    rf_rate: float,
+) -> None:
+    """Institutional Portfolio Audit workspace with multi-broker ingestion, parallel rating, and restructuring engine."""
+    from portfolio_auditor import (
+        ALLOCATION_TEMPLATES,
+        audit_and_rate_portfolio,
+        compute_before_after_projections,
+        generate_restructure_plan,
+        get_sample_portfolio,
+        parse_broker_files,
+    )
+
+    st.markdown(
+        """
+        <div class="workspace-header">
+          <div>
+            <h2 class="workspace-title">Portfolio Audit &amp; Multi-Broker Restructuring Engine</h2>
+            <p class="workspace-subtitle">Multi-broker statement ingestion (Zerodha Kite/Console/Coin, Groww), parallel institutional ratings across Equities and Mutual Funds, concentration risk X-ray, and FY 2026–27 tax-optimized rebalancing.</p>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # --- Ingestion & Control Panel ---
+    up_c1, up_c2, up_c3 = st.columns([2.6, 1.4, 0.9])
+    with up_c1:
+        uploaded_files = st.file_uploader(
+            "Upload Zerodha (Kite / Console / Coin) or Groww Holdings (.xlsx / .csv)",
+            type=["xlsx", "xls", "csv"],
+            accept_multiple_files=True,
+            key="portfolio_file_uploader",
+            label_visibility="collapsed",
+            help="Upload one or multiple broker statements simultaneously. Zero hardcoded skiprows.",
+        )
+    with up_c2:
+        if st.button(
+            "Load Sample Zerodha / Groww Portfolio",
+            key="load_sample_portfolio_btn",
+            icon=":material/play_arrow:",
+            use_container_width=True,
+            help="Load realistic 11-asset sample portfolio (6 NSE stocks, 4 MFs with 1 Regular plan fee leak, 1 Gold ETF).",
+        ):
+            st.session_state["audited_raw_holdings"] = get_sample_portfolio()
+            st.session_state["portfolio_audit_res"] = None
+            st.toast("Loaded sample Zerodha + Groww portfolio.", icon=":material/check_circle:")
+            st.rerun()
+    with up_c3:
+        if st.session_state.get("audited_raw_holdings") is not None and not st.session_state["audited_raw_holdings"].empty:
+            if st.button("Clear Data", key="clear_portfolio_btn", icon=":material/delete_sweep:", use_container_width=True):
+                st.session_state["audited_raw_holdings"] = None
+                st.session_state["portfolio_audit_res"] = None
+                st.toast("Cleared portfolio data.", icon=":material/info:")
+                st.rerun()
+
+    st.markdown(
+        f'<div style="margin-top:-6px;margin-bottom:14px;display:flex;align-items:center;gap:6px;color:#9ca3af;font-size:0.75rem;">'
+        f'{render_icon("shield_check", size=13, color="#10B981")}'
+        f'<span>Processed 100% locally in session memory — no portfolio data is stored externally.</span></div>',
+        unsafe_allow_html=True,
+    )
+
+    # Process newly uploaded files
+    if uploaded_files:
+        uploader_sig = "_".join(getattr(f, "name", str(idx)) for idx, f in enumerate(uploaded_files))
+        if st.session_state.get("_last_uploaded_portfolio_sig") != uploader_sig:
+            parsed_df = parse_broker_files(uploaded_files)
+            if not parsed_df.empty:
+                st.session_state["audited_raw_holdings"] = parsed_df
+                st.session_state["portfolio_audit_res"] = None
+                st.session_state["_last_uploaded_portfolio_sig"] = uploader_sig
+                st.toast(f"Successfully parsed {len(parsed_df)} holdings from {len(uploaded_files)} statement file(s).", icon=":material/check_circle:")
+                st.rerun()
+            else:
+                st.warning("Could not identify recognized broker statement headers in the uploaded file(s). Please verify the file format.", icon=":material/warning:")
+
+    raw_holdings = st.session_state.get("audited_raw_holdings")
+    if raw_holdings is None or raw_holdings.empty:
+        st.info(
+            "Upload your Zerodha Console / Kite / Coin or Groww statement (.xlsx or .csv) above, or click 'Load Sample Zerodha / Groww Portfolio' to test the full audit and restructuring engine in 1 click.",
+            icon=":material/account_balance_wallet:",
+        )
+        return
+
+    # Collapsible Editor
+    with st.expander("Review & Edit Parsed Holdings / Fix Unmatched Tickers", icon=":material/edit_note:", expanded=False):
+        st.caption("Verify parsed holdings or edit tickers / scheme codes if needed before running the audit:")
+        edited_holdings = st.data_editor(
+            raw_holdings,
+            use_container_width=True,
+            num_rows="dynamic",
+            key="audit_raw_holdings_data_editor",
+            column_config={
+                "portfolio_weight_pct": st.column_config.NumberColumn("Weight (%)", format="%.2f%%"),
+                "current_value": st.column_config.NumberColumn("Current Value (₹)", format="₹%.2f"),
+                "invested_value": st.column_config.NumberColumn("Invested Value (₹)", format="₹%.2f"),
+                "unrealized_pnl": st.column_config.NumberColumn("P&L (₹)", format="₹%.2f"),
+                "unrealized_pnl_pct": st.column_config.NumberColumn("P&L (%)", format="%.2f%%"),
+            },
+        )
+        if not edited_holdings.equals(raw_holdings):
+            st.session_state["audited_raw_holdings"] = edited_holdings
+            st.session_state["portfolio_audit_res"] = None
+
+    # Parallel live rating resolution
+    audit_res = st.session_state.get("portfolio_audit_res")
+    if audit_res is None or audit_res.get("rated_holdings") is None or audit_res["rated_holdings"].empty:
+        with st.spinner("Analyzing holdings across NSE equities and AMFI mutual funds in parallel..."):
+            audit_res = audit_and_rate_portfolio(raw_holdings, weights=weights, rf_rate=rf_rate, max_workers=8)
+            st.session_state["portfolio_audit_res"] = audit_res
+
+    rated_df = audit_res["rated_holdings"]
+    telemetry = audit_res["telemetry"]
+    risk_prof = st.session_state.get("risk_profile", "Balanced")
+    if risk_prof == "Custom":
+        risk_prof = "Balanced"
+
+    restructure_plan = generate_restructure_plan(rated_df, risk_profile=risk_prof)
+    projections = compute_before_after_projections(rated_df, restructure_plan)
+
+    # 3 Progressive Disclosure Sub-Views
+    audit_sub_view = st.segmented_control(
+        "Audit Sub-View",
+        options=[
+            "Portfolio Health & Rated Holdings",
+            "Allocation, Sector & Risk X-Ray",
+            "Restructure Action Plan & Rebalance Sheet",
+        ],
+        default="Portfolio Health & Rated Holdings",
+        key="portfolio_audit_sub_view_toggle",
+        label_visibility="collapsed",
+    )
+    if not audit_sub_view:
+        audit_sub_view = "Portfolio Health & Rated Holdings"
+
+    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+
+    # =========================================================================
+    # Sub-View 1: Portfolio Health & Rated Holdings
+    # =========================================================================
+    if audit_sub_view == "Portfolio Health & Rated Holdings":
+        pnl_delta, _ = format_delta(telemetry["total_pnl_pct"], suffix="%")
+        card1 = _sip_summary_card(
+            "Total Portfolio Value",
+            format_inr(telemetry["total_value"], compact=False),
+            f"Net P&L: {format_inr(telemetry['total_pnl'], compact=False)} ({pnl_delta})",
+            "#10B981" if telemetry["total_pnl"] >= 0 else "#F43F5E",
+            badge=f"{telemetry['holding_count']} Active Holdings",
+            stagger_idx=1,
+            icon_name="briefcase",
+        )
+
+        score_val = telemetry["weighted_score"]
+        score_accent = "#10B981" if score_val >= 70 else ("#22D3EE" if score_val >= 60 else ("#F59E0B" if score_val >= 50 else "#F43F5E"))
+        score_tier = "● Institutional Grade" if score_val >= 70 else ("● Balanced Quality" if score_val >= 55 else "● Restructure Advised")
+        card2 = _sip_summary_card(
+            "QuantStar Health Score",
+            f"{score_val:.1f} / 100",
+            f"Telemetry: {score_tier}",
+            score_accent,
+            badge="Parallel Multi-Factor Rating",
+            stagger_idx=2,
+            icon_name="activity",
+        )
+
+        critical_items = len(restructure_plan[restructure_plan["verdict"].isin(["SWITCH TO DIRECT", "EXIT / REPLACE", "TRIM"])])
+        crit_accent = "#F59E0B" if critical_items > 0 else "#10B981"
+        card3 = _sip_summary_card(
+            "Action Items Flagged",
+            f"{critical_items} Positions",
+            "Exit / Trim / Switch to Direct",
+            crit_accent,
+            badge=f"{len(telemetry['flags'])} Diagnostic Alerts" if telemetry["flags"] else "Zero Tail-Risk Breaches",
+            stagger_idx=3,
+            icon_name="alert_triangle",
+        )
+
+        fee_leak = telemetry["annual_fee_leak"]
+        fee_accent = "#F43F5E" if fee_leak > 0 else "#10B981"
+        card4 = _sip_summary_card(
+            "Annual Fee Leak Detected",
+            f"{format_inr(fee_leak, compact=False)}/yr" if fee_leak > 0 else "₹0/yr",
+            "Regular Plan TER Commission Drag" if fee_leak > 0 else "All Direct / ETF Plans (Zero Drag)",
+            fee_accent,
+            badge="Actionable Alpha Release" if fee_leak > 0 else "Optimal Low Cost",
+            stagger_idx=4,
+            icon_name="percent",
+        )
+
+        kpi_c1, kpi_c2, kpi_c3, kpi_c4 = st.columns(4)
+        with kpi_c1: st.markdown(card1, unsafe_allow_html=True)
+        with kpi_c2: st.markdown(card2, unsafe_allow_html=True)
+        with kpi_c3: st.markdown(card3, unsafe_allow_html=True)
+        with kpi_c4: st.markdown(card4, unsafe_allow_html=True)
+
+        st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
+
+        # Filter and Rated Holdings Table
+        tbl_h1, tbl_h2 = st.columns([3, 1.2])
+        with tbl_h1:
+            st.markdown('<p class="section-kicker">Unified Asset Ledger</p>', unsafe_allow_html=True)
+            st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Rated Multi-Broker Holdings</h3>', unsafe_allow_html=True)
+        with tbl_h2:
+            tbl_filter = st.segmented_control(
+                "Table Filter",
+                options=["All", "Equities", "Mutual Funds", "ETFs", "Action Required"],
+                default="All",
+                key="audit_table_filter_toggle",
+                label_visibility="collapsed",
+            )
+            if not tbl_filter:
+                tbl_filter = "All"
+
+        # Build table view
+        display_df = rated_df.copy()
+        # Merge action verdict from restructure plan
+        if not restructure_plan.empty:
+            verdict_map = dict(zip(restructure_plan["holding"], restructure_plan["verdict"]))
+            display_df["Recommended Action"] = display_df["symbol_or_scheme"].map(verdict_map).fillna("HOLD / CORE")
+        else:
+            display_df["Recommended Action"] = "HOLD / CORE"
+
+        if tbl_filter == "Equities":
+            display_df = display_df[display_df["asset_class"] == "Equity"]
+        elif tbl_filter == "Mutual Funds":
+            display_df = display_df[display_df["asset_class"] == "Mutual Fund"]
+        elif tbl_filter == "ETFs":
+            display_df = display_df[display_df["asset_class"].str.contains("ETF")]
+        elif tbl_filter == "Action Required":
+            display_df = display_df[display_df["Recommended Action"].isin(["SWITCH TO DIRECT", "EXIT / REPLACE", "TRIM", "CONSOLIDATE (TAIL)"])]
+
+        # Prepare polished columns
+        display_df["Net P&L (%)"] = display_df["unrealized_pnl_pct"].apply(
+            lambda v: f"▲ +{v:.2f}%" if v > 0 else (f"▼ {v:.2f}%" if v < 0 else "0.00%")
+        )
+        display_df["P&L (₹)"] = display_df["unrealized_pnl"].apply(lambda v: format_inr(v, compact=False))
+
+        table_cols = [
+            "raw_name", "symbol_or_scheme", "asset_class", "plan_type",
+            "portfolio_weight_pct", "current_value", "Net P&L (%)", "P&L (₹)",
+            "rating_label", "quality_score", "Recommended Action"
+        ]
+        cols_to_show = [c for c in table_cols if c in display_df.columns]
+        view_table = display_df[cols_to_show].rename(columns={
+            "raw_name": "Asset Name",
+            "symbol_or_scheme": "Symbol / Code",
+            "asset_class": "Class",
+            "plan_type": "Plan",
+            "portfolio_weight_pct": "Weight (%)",
+            "current_value": "Current Value (₹)",
+            "rating_label": "QuantStar Rating",
+            "quality_score": "Score (0-100)",
+        })
+
+        st.dataframe(
+            view_table,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Weight (%)": st.column_config.NumberColumn("Weight (%)", format="%.2f%%"),
+                "Current Value (₹)": st.column_config.NumberColumn("Current Value (₹)", format="₹%,.2f"),
+                "Score (0-100)": st.column_config.ProgressColumn(
+                    "Score (0-100)",
+                    min_value=0.0,
+                    max_value=100.0,
+                    format="%.1f",
+                ),
+            },
+        )
+
+    # =========================================================================
+    # Sub-View 2: Allocation, Sector & Risk X-Ray
+    # =========================================================================
+    elif audit_sub_view == "Allocation, Sector & Risk X-Ray":
+        target_template = ALLOCATION_TEMPLATES.get(risk_prof, ALLOCATION_TEMPLATES["Balanced"])
+
+        xray_c1, xray_c2 = st.columns([1, 1])
+
+        # Chart A: Current vs Target Asset Allocation Grouped Bar Chart
+        with xray_c1:
+            st.markdown('<p class="section-kicker">Asset Split vs Policy</p>', unsafe_allow_html=True)
+            st.markdown(f'<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Allocation Benchmark ({risk_prof} Profile)</h3>', unsafe_allow_html=True)
+
+            categories = ["Direct Equities", "Equity Mutual Funds", "Debt/Cash", "Gold & Silver"]
+            current_vals = [
+                telemetry["allocations"].get("Direct Equities", 0.0),
+                telemetry["allocations"].get("Equity Mutual Funds", 0.0),
+                telemetry["allocations"].get("Debt/Cash", 0.0),
+                telemetry["allocations"].get("Gold & Silver", 0.0),
+            ]
+            target_vals = [
+                target_template.get("Direct Equities", 35.0),
+                target_template.get("Equity Mutual Funds", 45.0),
+                target_template.get("Debt/Cash", 10.0),
+                target_template.get("Gold & Silver", 10.0),
+            ]
+
+            fig_alloc = go.Figure()
+            fig_alloc.add_trace(go.Bar(
+                x=categories,
+                y=current_vals,
+                name="Current Portfolio (%)",
+                marker_color="#10B981",
+                text=[f"{v:.1f}%" for v in current_vals],
+                textposition="auto",
+                hovertemplate="Current %{x}: %{y:.1f}%<extra></extra>",
+            ))
+            fig_alloc.add_trace(go.Bar(
+                x=categories,
+                y=target_vals,
+                name=f"Target ({risk_prof}) (%)",
+                marker_color="#22D3EE",
+                text=[f"{v:.1f}%" for v in target_vals],
+                textposition="auto",
+                hovertemplate="Target %{x}: %{y:.1f}%<extra></extra>",
+            ))
+            fig_alloc.update_layout(
+                barmode="group",
+                height=340,
+                yaxis={"title": "Portfolio Weight (%)", "ticksuffix": "%", "range": [0, max(max(current_vals), max(target_vals)) + 12]},
+            )
+            apply_modern_plotly_theme(fig_alloc)
+            st.plotly_chart(fig_alloc, use_container_width=True, config=PLOTLY_CONFIG)
+
+        # Chart B: Holding Concentration & Quality Matrix (Bubble Scatter)
+        with xray_c2:
+            st.markdown('<p class="section-kicker">Risk-Quality Matrix</p>', unsafe_allow_html=True)
+            st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Concentration vs Quality Diagnostics</h3>', unsafe_allow_html=True)
+
+            scatter_df = rated_df.copy()
+            if not restructure_plan.empty:
+                verdict_map = dict(zip(restructure_plan["holding"], restructure_plan["verdict"]))
+                scatter_df["action_verdict"] = scatter_df["symbol_or_scheme"].map(verdict_map).fillna("HOLD / CORE")
+            else:
+                scatter_df["action_verdict"] = "HOLD / CORE"
+
+            color_map = {
+                "HOLD / CORE": "#10B981",
+                "ACCUMULATE": "#22D3EE",
+                "SWITCH TO DIRECT": "#F59E0B",
+                "TRIM": "#F59E0B",
+                "CONSOLIDATE (TAIL)": "#A3E635",
+                "EXIT / REPLACE": "#F43F5E",
+            }
+
+            max_wt = max(float(scatter_df["portfolio_weight_pct"].max() or 20.0), 16.0)
+
+            fig_matrix = go.Figure()
+
+            # Shaded High-Risk Drag Zone: Weight > 8% & Quality Score < 50
+            fig_matrix.add_shape(
+                type="rect",
+                x0=8.0,
+                x1=max_wt + 4.0,
+                y0=0.0,
+                y1=50.0,
+                fillcolor="rgba(244, 63, 94, 0.12)",
+                line={"width": 1, "color": "rgba(244, 63, 94, 0.35)", "dash": "dot"},
+                layer="below",
+            )
+            fig_matrix.add_annotation(
+                x=(8.0 + max_wt + 4.0) / 2,
+                y=25.0,
+                text="HIGH-RISK DRAG ZONE",
+                showarrow=False,
+                font={"size": 10, "color": "#F43F5E", "family": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif"},
+                opacity=0.75,
+            )
+
+            # Plot bubble traces grouped by action verdict
+            for verdict_name, v_df in scatter_df.groupby("action_verdict"):
+                v_color = color_map.get(verdict_name, "#9CA3AF")
+                bubble_sizes = np.clip(np.sqrt(v_df["current_value"]) / 12.0, 10.0, 36.0)
+
+                custom_data = np.stack((
+                    v_df["symbol_or_scheme"],
+                    v_df["current_value"],
+                    v_df["action_verdict"],
+                    v_df["asset_class"],
+                ), axis=-1)
+
+                fig_matrix.add_trace(go.Scatter(
+                    x=v_df["portfolio_weight_pct"],
+                    y=v_df["quality_score"],
+                    mode="markers+text",
+                    name=verdict_name,
+                    text=v_df["symbol_or_scheme"].apply(lambda s: s.replace(".NS", "")),
+                    textposition="top center",
+                    textfont={"size": 10, "color": "#D1D5DB"},
+                    marker={
+                        "size": bubble_sizes,
+                        "color": v_color,
+                        "opacity": 0.85,
+                        "line": {"width": 1.5, "color": "#111827"},
+                    },
+                    customdata=custom_data,
+                    hovertemplate=(
+                        "<b>%{customdata[0]}</b> (%{customdata[3]})<br>"
+                        "Weight: %{x:.2f}%<br>"
+                        "Quality Score: %{y:.1f} / 100<br>"
+                        "Value: ₹%{customdata[1]:,.0f}<br>"
+                        "Verdict: %{customdata[2]}<extra></extra>"
+                    ),
+                ))
+
+            fig_matrix.update_layout(
+                height=340,
+                xaxis={"title": "Portfolio Weight (%)", "ticksuffix": "%", "range": [0, max_wt + 5.0]},
+                yaxis={"title": "QuantStar Quality Score (0–100)", "range": [10, 100]},
+            )
+            apply_modern_plotly_theme(fig_matrix)
+            st.plotly_chart(fig_matrix, use_container_width=True, config=PLOTLY_CONFIG)
+
+        # Diagnostic Alerts & Risk Telemetry
+        st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+        st.markdown('<p class="section-kicker">Institutional Risk Diagnostics</p>', unsafe_allow_html=True)
+
+        if telemetry["flags"]:
+            for fl in telemetry["flags"]:
+                sev = fl.get("severity", "MEDIUM")
+                msg = fl.get("message", "")
+                if sev == "HIGH":
+                    st.error(msg, icon=":material/warning:")
+                elif sev == "MEDIUM":
+                    st.warning(msg, icon=":material/info:")
+                else:
+                    st.info(msg, icon=":material/lightbulb:")
+        else:
+            st.success("All portfolio diagnostic checks passed: no concentration, fee drag, or diworsification breaches detected.", icon=":material/check_circle:")
+
+    # =========================================================================
+    # Sub-View 3: Restructure Action Plan & Rebalance Sheet
+    # =========================================================================
+    elif audit_sub_view == "Restructure Action Plan & Rebalance Sheet":
+        # Before vs After Impact Banner
+        st.markdown('<p class="section-kicker">Rebalance Projections</p>', unsafe_allow_html=True)
+        st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Projected Portfolio Impact (Before vs After)</h3>', unsafe_allow_html=True)
+
+        score_lift = projections["score_after"] - projections["score_before"]
+        b1_card = _sip_summary_card(
+            "Health Score Lift",
+            f"{projections['score_after']:.1f} / 100",
+            f"Lift: ▲ +{score_lift:.1f} pts (Prior: {projections['score_before']:.1f})",
+            "#10B981",
+            badge="Institutional Grade Projection",
+            stagger_idx=1,
+            icon_name="activity",
+        )
+
+        b2_card = _sip_summary_card(
+            "Holding Count Streamlining",
+            f"{projections['count_after']} Holdings",
+            f"Streamlined from {projections['count_before']} positions",
+            "#22D3EE",
+            badge="Reduced Diworsification Drag",
+            stagger_idx=2,
+            icon_name="briefcase",
+        )
+
+        b3_card = _sip_summary_card(
+            "Annual Fee Savings",
+            f"{format_inr(projections['fee_savings'], compact=False)}/yr",
+            "Compounded capital saved by switching to Direct",
+            "#34D399" if projections["fee_savings"] > 0 else "#9CA3AF",
+            badge="100% Retained Alpha",
+            stagger_idx=3,
+            icon_name="percent",
+        )
+
+        b4_card = _sip_summary_card(
+            "Max Single Concentration",
+            f"{projections['max_conc_after']:.1f}%",
+            f"De-risked from {projections['max_conc_before']:.1f}% max weight",
+            "#10B981" if projections["max_conc_after"] <= 12.0 else "#F59E0B",
+            badge="Aligned with Institutional Cap",
+            stagger_idx=4,
+            icon_name="sliders",
+        )
+
+        proj_c1, proj_c2, proj_c3, proj_c4 = st.columns(4)
+        with proj_c1: st.markdown(b1_card, unsafe_allow_html=True)
+        with proj_c2: st.markdown(b2_card, unsafe_allow_html=True)
+        with proj_c3: st.markdown(b3_card, unsafe_allow_html=True)
+        with proj_c4: st.markdown(b4_card, unsafe_allow_html=True)
+
+        st.markdown("<div style='height:20px'></div>", unsafe_allow_html=True)
+
+        # Grouped Action Cards
+        st.markdown('<p class="section-kicker">Institutional Execution Roadmap</p>', unsafe_allow_html=True)
+        st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Prioritized Restructuring Actions</h3>', unsafe_allow_html=True)
+
+        plan_immediate = restructure_plan[restructure_plan["verdict"].isin(["SWITCH TO DIRECT", "EXIT / REPLACE"])]
+        plan_rebalance = restructure_plan[restructure_plan["verdict"].isin(["TRIM", "CONSOLIDATE (TAIL)"])]
+        plan_accumulate = restructure_plan[restructure_plan["verdict"] == "ACCUMULATE"]
+
+        col_act1, col_act2, col_act3 = st.columns(3)
+
+        with col_act1:
+            st.markdown(
+                f"""
+                <div class="glass-card" style="padding:14px;border-top:3px solid #F43F5E;min-height:220px">
+                  <div style="display:flex;align-items:center;justify-content:space-between">
+                    <span style="font-weight:700;color:#F43F5E;font-size:0.9rem">1. Immediate Fixes</span>
+                    <span class="status-pill" style="border-color:rgba(244,63,94,0.3);background:rgba(244,63,94,0.1);color:#FDA4AF">{len(plan_immediate)} Actions</span>
+                  </div>
+                  <div style="color:#9ca3af;font-size:0.75rem;margin:6px 0 10px">Exit laggards &amp; eliminate Regular Plan commissions</div>
+                """,
+                unsafe_allow_html=True,
+            )
+            if not plan_immediate.empty:
+                for _, act in plan_immediate.iterrows():
+                    st.markdown(
+                        f"""
+                        <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:8px 10px;margin-bottom:8px">
+                          <div style="display:flex;justify-content:space-between;font-weight:600;font-size:0.8rem;color:#F9FAFB">
+                            <span>{act['holding']}</span>
+                            <span style="color:#FDA4AF">{act['verdict']}</span>
+                          </div>
+                          <div style="font-size:0.72rem;color:#9ca3af;margin-top:2px">{act['rationale']}</div>
+                          <div style="font-size:0.7rem;color:#6EE7B7;margin-top:3px">Tax Note: {act['tax_impact']}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.caption("No laggards or regular plans detected.")
+            st.markdown("</div>", unsafe_allow_html=True)
+
+        with col_act2:
+            st.markdown(
+                f"""
+                <div class="glass-card" style="padding:14px;border-top:3px solid #F59E0B;min-height:220px">
+                  <div style="display:flex;align-items:center;justify-content:space-between">
+                    <span style="font-weight:700;color:#F59E0B;font-size:0.9rem">2. Risk Rebalancing</span>
+                    <span class="status-pill" style="border-color:rgba(245,158,11,0.3);background:rgba(245,158,11,0.1);color:#FDE68A">{len(plan_rebalance)} Actions</span>
+                  </div>
+                  <div style="color:#9ca3af;font-size:0.75rem;margin:6px 0 10px">Trim concentration &amp; prune micro-tail clutter</div>
+                """,
+                unsafe_allow_html=True,
+            )
+            if not plan_rebalance.empty:
+                for _, act in plan_rebalance.iterrows():
+                    st.markdown(
+                        f"""
+                        <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:8px 10px;margin-bottom:8px">
+                          <div style="display:flex;justify-content:space-between;font-weight:600;font-size:0.8rem;color:#F9FAFB">
+                            <span>{act['holding']}</span>
+                            <span style="color:#FDE68A">{act['verdict']}</span>
+                          </div>
+                          <div style="font-size:0.72rem;color:#9ca3af;margin-top:2px">{act['rationale']}</div>
+                          <div style="font-size:0.7rem;color:#6EE7B7;margin-top:3px">Trim Amount: {format_inr(act['action_amount'], compact=False)}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.caption("Zero concentration caps breached.")
+            st.markdown("</div>", unsafe_allow_html=True)
+
+        with col_act3:
+            st.markdown(
+                f"""
+                <div class="glass-card" style="padding:14px;border-top:3px solid #10B981;min-height:220px">
+                  <div style="display:flex;align-items:center;justify-content:space-between">
+                    <span style="font-weight:700;color:#10B981;font-size:0.9rem">3. Reinvestment Targets</span>
+                    <span class="status-pill" style="border-color:rgba(16,185,129,0.3);background:rgba(16,185,129,0.1);color:#A7F3D0">{len(plan_accumulate)} Actions</span>
+                  </div>
+                  <div style="color:#9ca3af;font-size:0.75rem;margin:6px 0 10px">Deploy trimmed capital into Core &amp; Metals Hedge</div>
+                """,
+                unsafe_allow_html=True,
+            )
+            if not plan_accumulate.empty:
+                for _, act in plan_accumulate.iterrows():
+                    st.markdown(
+                        f"""
+                        <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:8px 10px;margin-bottom:8px">
+                          <div style="display:flex;justify-content:space-between;font-weight:600;font-size:0.8rem;color:#F9FAFB">
+                            <span>{act['holding']}</span>
+                            <span style="color:#A7F3D0">{act['verdict']}</span>
+                          </div>
+                          <div style="font-size:0.72rem;color:#9ca3af;margin-top:2px">{act['rationale']}</div>
+                          <div style="font-size:0.7rem;color:#6EE7B7;margin-top:3px">Reinvestment: {format_inr(act['action_amount'], compact=False)}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.caption("Allocation aligned with policy.")
+            st.markdown("</div>", unsafe_allow_html=True)
+
+        st.markdown("<div style='height:20px'></div>", unsafe_allow_html=True)
+
+        # Tax-Aware Rebalance Table & CSV Download
+        tb_h1, tb_h2 = st.columns([3, 1.3])
+        with tb_h1:
+            st.markdown('<p class="section-kicker">Order Execution Sheet</p>', unsafe_allow_html=True)
+            st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Complete Restructure Ledger &amp; Tax Impact</h3>', unsafe_allow_html=True)
+        with tb_h2:
+            csv_data = restructure_plan.to_csv(index=False)
+            st.download_button(
+                "Export Restructure Plan (CSV)",
+                data=csv_data,
+                file_name="QuantStar_Restructure_Plan.csv",
+                mime="text/csv",
+                icon=":material/download:",
+                use_container_width=True,
+            )
+
+        restructure_display = restructure_plan.copy()
+        restructure_display["Current Value (₹)"] = restructure_display["current_value"].apply(lambda v: format_inr(v, compact=False))
+        restructure_display["Adjustment (₹)"] = restructure_display["delta_inr"].apply(lambda v: format_inr(v, compact=False))
+
+        cols_reb = [
+            "holding", "asset_class", "current_weight_pct", "Current Value (₹)",
+            "verdict", "Adjustment (₹)", "replacement_target", "tax_impact"
+        ]
+        cols_reb_show = [c for c in cols_reb if c in restructure_display.columns]
+        view_reb = restructure_display[cols_reb_show].rename(columns={
+            "holding": "Holding",
+            "asset_class": "Class",
+            "current_weight_pct": "Current Weight (%)",
+            "verdict": "Institutional Verdict",
+            "replacement_target": "Suggested Target / Peer",
+            "tax_impact": "FY 2026–27 Tax Guardrail",
+        })
+
+        st.dataframe(
+            view_reb,
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Current Weight (%)": st.column_config.NumberColumn("Current Weight (%)", format="%.2f%%"),
+            },
+        )
+
+    st.markdown('</div>', unsafe_allow_html=True)
+
+
 def _dashboard_fragment() -> None:
     with st.sidebar:
         st.markdown('<p class="section-kicker">Portfolio lens</p>', unsafe_allow_html=True)
         st.segmented_control(
             "Risk profile",
             options=[*PRESETS, "Custom"],
+            format_func=lambda x: RISK_PROFILE_LABELS.get(x, x),
             key="risk_profile",
             on_change=_apply_profile_preset,
             width="stretch",
+            wrap=False,
+            help="Safe (Conservative), Balanced, Growth (Aggressive), or Custom weights",
         )
         st.markdown('<p class="section-title">Factor weights</p>', unsafe_allow_html=True)
         for metric, label in WEIGHT_LABELS.items():
@@ -3655,61 +4665,72 @@ def _dashboard_fragment() -> None:
             step=0.1,
             key="risk_free_rate",
         )
+        with st.popover("Methodology", icon=":material/info:", width="stretch"):
+            _render_methodology_popover_content()
+        if st.button(
+            "Reset Weights",
+            key="sidebar_reset_weights",
+            icon=":material/restart_alt:",
+            width="stretch",
+            help="Restore the Balanced profile weights.",
+        ):
+            _reset_weights()
+            st.toast("Restored Balanced profile weights.", icon=":material/restart_alt:")
+            st.rerun()
 
-    # 1. Top Command Header (Single Compact Row) - ALWAYS RENDERED FIRST AT TOP
-    header_col1, header_col2 = st.columns([1.5, 1.1])
-    with header_col1:
-        st.markdown(
-            f"""
-            <div class="command-header">
-              <div class="brand-cluster" style="display:flex;align-items:center;gap:10px">
-                <span class="qs-icon-badge" style="padding:6px;border-radius:10px">{render_icon("brand_logo", size=18, color="#10B981")}</span>
-                <div>
-                  <div class="brand-title">QUANTSTAR</div>
-                  <div class="brand-badge">INSTITUTIONAL QUANT</div>
-                </div>
-              </div>
-              <span class="status-pill"><span class="status-dot">●</span> AMFI &amp; NSE LIVE FEED</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with header_col2:
-        btn_c1, btn_c2, btn_c3, btn_c4 = st.columns([1.3, 1.2, 0.9, 0.9])
-        with btn_c1:
-            popover_placeholder = st.empty()
-        with btn_c2:
-            with st.popover("Methodology", icon=":material/info:", width="stretch"):
-                _render_methodology_popover_content()
-        with btn_c3:
-            if st.button("Refresh", key="quick_refresh_data", icon=":material/refresh:", width="stretch", help="Clear cache and re-fetch latest feeds"):
-                st.cache_data.clear()
-                st.toast("Cleared disk cache and refreshed live feeds.", icon=":material/refresh:")
-                st.rerun()
-        with btn_c4:
-            if st.button(
-                "Reset",
-                key="reset_weights",
-                icon=":material/restart_alt:",
-                width="stretch",
-                help="Restore the Balanced profile weights.",
+    # 1. Unified Sticky Top Header Bar (Brand on left, All 7 Workspaces in center, Compact utilities on right)
+    with st.container(key="qs_top_header"):
+        col_brand, col_nav, col_actions = st.columns([1.6, 7.5, 0.9], vertical_alignment="center", gap="small", wrap=False)
+
+        with col_brand:
+            brand_svg = render_icon("brand_logo", size=15, color="#10B981")
+            st.markdown(
+                (
+                    '<div style="display:inline-flex;align-items:center;gap:7px;height:34px;line-height:1;margin:0;padding:0;white-space:nowrap;">'
+                    '<span style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);flex-shrink:0;">'
+                    f'{brand_svg}'
+                    '</span>'
+                    '<span class="qs-brand-text" style="font-size:14px;font-weight:800;letter-spacing:0.05em;color:#F9FAFB;line-height:1;display:inline-flex;align-items:center;">'
+                    'QUANTSTAR'
+                    '</span>'
+                    '<span class="qs-live-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#10B981;flex-shrink:0;" title="AMFI &amp; NSE Live Feeds Connected"></span>'
+                    '</div>'
+                ),
+                unsafe_allow_html=True,
+            )
+
+        with col_nav:
+            active_workspace = st.segmented_control(
+                "Navigation",
+                options=NAV_WORKSPACES,
+                default=None if "active_workspace_nav" in st.session_state else st.session_state.get("last_active_workspace", NAV_WORKSPACES[0]),
+                key="active_workspace_nav",
+                on_change=_guard_workspace_nav,
+                label_visibility="collapsed",
+                selection_mode="single",
+                width="content",
+                wrap=False,
+            )
+            if not active_workspace:
+                active_workspace = st.session_state.get("last_active_workspace", NAV_WORKSPACES[0])
+            st.session_state["last_active_workspace"] = active_workspace
+
+        with col_actions:
+            with st.container(
+                horizontal=True,
+                wrap=False,
+                horizontal_alignment="right",
+                vertical_alignment="center",
+                gap="small",
+                key="qs_header_actions",
             ):
-                _reset_weights()
-                st.toast("Restored Balanced profile weights.", icon=":material/restart_alt:")
-                st.rerun()
+                popover_placeholder = st.empty()
+                if st.button("", icon=":material/refresh:", key="quick_refresh_data", help="Refresh Live AMFI & NSE Feeds", width="content"):
+                    st.cache_data.clear()
+                    st.toast("Live feeds refreshed", icon=":material/check_circle:")
+                    st.rerun()
 
-    # 2. 2-Tier Segmented View Switcher (5 Focused Workspaces) - ALWAYS RENDERED SECOND
-    active_workspace = st.segmented_control(
-        "Navigation Workspace",
-        options=NAV_WORKSPACES,
-        default=None if "active_nav_workspace" in st.session_state else NAV_WORKSPACES[0],
-        key="active_nav_workspace",
-        label_visibility="collapsed",
-    )
-    if not active_workspace:
-        active_workspace = NAV_WORKSPACES[0]
-
-    # 3. Main Workspace Container - STRICTLY IN PLACE BELOW THE NAVIGATION BAR
+    # 2. Main Workspace Container - STRICTLY IN PLACE BELOW THE NAVIGATION BAR
     workspace_container = st.container()
 
     peer_pool = st.session_state["peer_pool"]
@@ -3751,7 +4772,7 @@ def _dashboard_fragment() -> None:
 
     # Populate top export popover with computed ratings
     with popover_placeholder:
-        with st.popover("Export Tear-Sheet", icon=":material/picture_as_pdf:", width="stretch"):
+        with st.popover("", icon=":material/picture_as_pdf:", help="Export 1-Page Institutional PDF Tear-Sheet", width="content"):
             _render_pdf_popover_content(rated, histories, _current_weights())
 
     with workspace_container:
@@ -3771,13 +4792,16 @@ def _dashboard_fragment() -> None:
         elif active_workspace == NAV_WORKSPACES[4]:
             _render_metals_workspace(peer_pool, rated, histories, float(st.session_state["risk_free_rate"]) / 100)
         elif active_workspace == NAV_WORKSPACES[5]:
+            _render_portfolio_audit_workspace(_current_weights(), float(st.session_state["risk_free_rate"]) / 100)
+        elif active_workspace == NAV_WORKSPACES[6]:
             _render_search_and_pool()
         st.markdown('</div>', unsafe_allow_html=True)
 
 
 def main() -> None:
     _initialize_session()
-    _inject_styles()
+    with st.sidebar:
+        _inject_styles()
     _dashboard_fragment()
 
 

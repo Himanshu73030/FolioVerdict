@@ -25,9 +25,10 @@ def test_icons_has_new_svgs():
 
 
 def test_nav_workspaces_has_metals():
-    assert len(NAV_WORKSPACES) == 6
-    assert NAV_WORKSPACES[4] == ":material/diamond: Metals & Commodities"
-    assert NAV_WORKSPACES[5] == ":material/tune: Manage Peer Pool"
+    assert len(NAV_WORKSPACES) == 7
+    assert NAV_WORKSPACES[4] == ":material/diamond: Metals"
+    assert NAV_WORKSPACES[5] == ":material/account_balance_wallet: Portfolio"
+    assert NAV_WORKSPACES[6] == ":material/tune: Pool"
 
 
 def test_fetch_metals_bundle():
@@ -138,9 +139,9 @@ def test_metals_workspace_ui_full_interaction():
     at.run()
     assert len(at.exception) == 0
 
-    # 1. Navigate to Metals & Commodities
-    nav_sc = [sc for sc in at.segmented_control if sc.key == "active_nav_workspace"][0]
-    nav_sc.set_value(":material/diamond: Metals & Commodities")
+    # 1. Navigate to Metals
+    nav_sc = [sc for sc in at.segmented_control if sc.key == "active_workspace_nav"][0]
+    nav_sc.set_value(NAV_WORKSPACES[4])
     at.run()
     assert len(at.exception) == 0
     assert len(at.dataframe) >= 1

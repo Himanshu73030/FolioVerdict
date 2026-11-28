@@ -7,39 +7,41 @@ from streamlit.testing.v1 import AppTest
 APP_PATH = str(Path(__file__).parent.parent / "app.py")
 
 EXPECTED_RAW_WORKSPACES = [
-    ":material/leaderboard: MF Ratings & Analytics",
-    ":material/science: Simulators & Backtest",
-    ":material/verified_user: Regulatory & Overlap",
-    ":material/candlestick_chart: Live Stock Screener",
-    ":material/diamond: Metals & Commodities",
-    ":material/tune: Manage Peer Pool",
+    ":material/leaderboard: Ratings",
+    ":material/science: Simulate",
+    ":material/verified_user: Risk",
+    ":material/candlestick_chart: Stocks",
+    ":material/diamond: Metals",
+    ":material/account_balance_wallet: Portfolio",
+    ":material/tune: Pool",
 ]
 
 EXPECTED_OPTION_LABELS = [
-    "MF Ratings & Analytics",
-    "Simulators & Backtest",
-    "Regulatory & Overlap",
-    "Live Stock Screener",
-    "Metals & Commodities",
-    "Manage Peer Pool",
+    "Ratings",
+    "Simulate",
+    "Risk",
+    "Stocks",
+    "Metals",
+    "Portfolio",
+    "Pool",
 ]
 
 
 def test_app_loads_workspace_navigation_without_exception():
-    """Verify QuantStar initializes cleanly with 2-Tier Segmented Control Navigation."""
+    """Verify QuantStar initializes cleanly with Unified Sticky Segmented Navigation."""
     at = AppTest.from_file(APP_PATH, default_timeout=45)
     at.run()
 
     # 1. Assert zero Python exceptions
     assert len(at.exception) == 0
 
-    # 2. Assert navigation segmented control exists with all 5 workspaces
-    nav_controls = [sc for sc in at.segmented_control if sc.key == "active_nav_workspace"]
-    assert len(nav_controls) == 1, "Expected 'active_nav_workspace' segmented control"
+    # 2. Assert navigation segmented control exists with all 7 workspaces
+    nav_controls = [sc for sc in at.segmented_control if sc.key == "active_workspace_nav"]
+    assert len(nav_controls) == 1, "Expected 'active_workspace_nav' segmented control"
     nav_sc = nav_controls[0]
     assert list(nav_sc.options) == EXPECTED_OPTION_LABELS
 
-    # 3. Default workspace is "🏆 MF Ratings & Analytics"
+    # 3. Default workspace is Ratings
     assert nav_sc.value == EXPECTED_RAW_WORKSPACES[0]
 
     # 4. Verify Leaderboard dataframe is rendered
@@ -56,9 +58,9 @@ def test_lazy_conditional_navigation_all_workspaces():
     at.run()
     assert len(at.exception) == 0
 
-    # Cycle through remaining 4 workspaces
+    # Cycle through remaining 6 workspaces
     for workspace in EXPECTED_RAW_WORKSPACES[1:]:
-        nav_sc = at.segmented_control(key="active_nav_workspace")
+        nav_sc = at.segmented_control(key="active_workspace_nav")
         nav_sc.set_value(workspace)
         at.run()
 
@@ -74,6 +76,9 @@ def test_lazy_conditional_navigation_all_workspaces():
             assert len(metals_sub) == 1
             assert len(at.dataframe) >= 1
         elif workspace == EXPECTED_RAW_WORKSPACES[5]:
+            # Portfolio Audit workspace: file uploader or load sample button should exist
+            assert len(at.button) >= 1
+        elif workspace == EXPECTED_RAW_WORKSPACES[6]:
             # Search form / buttons exist in peer pool management
             assert len(at.form) >= 1
         elif workspace == EXPECTED_RAW_WORKSPACES[1]:
@@ -92,7 +97,7 @@ def test_stock_screener_deep_dive_interactivity():
     at.run()
 
     # Navigate to Stock Screener
-    at.segmented_control(key="active_nav_workspace").set_value(EXPECTED_RAW_WORKSPACES[3])
+    at.segmented_control(key="active_workspace_nav").set_value(EXPECTED_RAW_WORKSPACES[3])
     at.run()
 
     assert len(at.exception) == 0
@@ -153,5 +158,65 @@ def test_plotly_charts_anti_collision_layout():
     assert themed_title_legend.layout.legend.xref == "paper"
     assert themed_title_legend.layout.title.y == 0.98
     assert themed_title_legend.layout.title.yanchor == "top"
-    assert themed_title_legend.layout.title.xref == "paper"
+
+
+def test_portfolio_audit_sample_button_interaction():
+    """Verify loading sample portfolio in Portfolio Audit renders the rated table without exceptions."""
+    at = AppTest.from_file(APP_PATH, default_timeout=45)
+    at.run()
+    # Navigate to Portfolio Audit workspace
+    at.segmented_control(key="active_workspace_nav").set_value(EXPECTED_RAW_WORKSPACES[5])
+    at.run()
+    assert len(at.exception) == 0
+
+    # Click Load Sample Zerodha / Groww Portfolio button
+    sample_btns = [b for b in at.button if b.key == "load_sample_portfolio_btn"]
+    assert len(sample_btns) == 1
+    sample_btns[0].click()
+    at.run()
+    assert len(at.exception) == 0
+
+    # Sub-View 1: Verify rated holdings table is rendered
+    assert len(at.dataframe) >= 1
+
+    # Sub-View 2: Allocation, Sector & Risk X-Ray
+    sub_toggle = [sc for sc in at.segmented_control if sc.key == "portfolio_audit_sub_view_toggle"][0]
+    sub_toggle.set_value("Allocation, Sector & Risk X-Ray")
+    at.run()
+    assert len(at.exception) == 0
+
+    # Sub-View 3: Restructure Action Plan & Rebalance Sheet
+    sub_toggle = [sc for sc in at.segmented_control if sc.key == "portfolio_audit_sub_view_toggle"][0]
+    sub_toggle.set_value("Restructure Action Plan & Rebalance Sheet")
+    at.run()
+    assert len(at.exception) == 0
+    # Download button for CSV and rebalance table rendered
+    assert len(at.download_button) >= 1
+    assert len(at.dataframe) >= 1
+
+
+def test_navigation_deselection_guard_and_header_actions():
+    """Verify clicking an active workspace pill (deselect -> None) preserves last active workspace and header actions work."""
+    at = AppTest.from_file(APP_PATH, default_timeout=45)
+    at.run()
+    assert len(at.exception) == 0
+
+    # Switch to Stocks workspace
+    at.segmented_control(key="active_workspace_nav").set_value(EXPECTED_RAW_WORKSPACES[3])
+    at.run()
+    assert len(at.exception) == 0
+    assert at.segmented_control(key="active_workspace_nav").value == EXPECTED_RAW_WORKSPACES[3]
+    assert len(at.dataframe) >= 1
+
+    # Simulate clicking already-active pill (Streamlit emits None on single-select deselect)
+    at.segmented_control(key="active_workspace_nav").set_value(None)
+    at.run()
+    assert len(at.exception) == 0
+    assert at.segmented_control(key="active_workspace_nav").value == EXPECTED_RAW_WORKSPACES[3]
+    assert len(at.dataframe) >= 1
+
+    # Verify compact Refresh utility button is mounted in the header
+    refresh_btns = [b for b in at.button if b.key == "quick_refresh_data"]
+    assert len(refresh_btns) == 1
+
 

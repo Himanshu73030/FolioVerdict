@@ -153,6 +153,46 @@ SVG_PATHS: dict[str, str] = {
         '<path d="M21.21 15.89A10 10 0 1 1 8 2.83" />'
         '<path d="M22 12A10 10 0 0 0 12 2v10z" />'
     ),
+    # Upload cloud for broker statement ingestion
+    "upload_cloud": (
+        '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" />'
+        '<path d="M12 12v9" />'
+        '<path d="m16 16-4-4-4 4" />'
+    ),
+    # Briefcase for portfolio & holdings
+    "briefcase": (
+        '<rect width="20" height="14" x="2" y="7" rx="2" ry="2" />'
+        '<path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />'
+    ),
+    # Stethoscope for portfolio health & diagnostic audit
+    "stethoscope": (
+        '<path d="M4.8 2.3A.3.3 0 1 0 5 2H4a2 2 0 0 0-2 2v5a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6V4a2 2 0 0 0-2-2h-1a.2.2 0 1 0 .3.3" />'
+        '<path d="M8 15v1a6 6 0 0 0 6 6v0a6 6 0 0 0 6-6v-4" />'
+        '<circle cx="20" cy="10" r="2" />'
+    ),
+    # Activity pulse for telemetry
+    "activity": (
+        '<path d="M22 12h-4l-3 9L9 3l-3 9H2" />'
+    ),
+    # Sliders for allocation & risk rebalancing
+    "sliders": (
+        '<line x1="4" x2="4" y1="21" y2="14" />'
+        '<line x1="4" x2="4" y1="10" y2="3" />'
+        '<line x1="12" x2="12" y1="21" y2="12" />'
+        '<line x1="12" x2="12" y1="8" y2="3" />'
+        '<line x1="20" x2="20" y1="21" y2="16" />'
+        '<line x1="20" x2="20" y1="12" y2="3" />'
+        '<line x1="2" x2="6" y1="14" y2="14" />'
+        '<line x1="10" x2="14" y1="8" y2="8" />'
+        '<line x1="18" x2="22" y1="16" y2="16" />'
+    ),
+    # Arrow right-left for portfolio restructure & rebalance
+    "arrow_right_left": (
+        '<path d="m16 3 4 4-4 4" />'
+        '<path d="M20 7H4" />'
+        '<path d="m8 21-4-4 4-4" />'
+        '<path d="M4 17h16" />'
+    ),
 }
 
 
