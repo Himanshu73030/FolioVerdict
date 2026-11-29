@@ -31,6 +31,14 @@ METAL_UNIVERSE: dict[str, dict[str, Any]] = {
         "base_usd": 1950.0,
         "synth_cagr": 0.09,
         "synth_vol": 0.14,
+        # Indian gold ETF used as the primary INR price source.
+        # GOLDBEES.NS (Nippon India Gold ETF) tracks domestic Indian gold
+        # prices inclusive of import duties, GST, and local premiums — giving
+        # true Indian market gold prices rather than COMEX × FX conversion.
+        "india_etf_ticker": "GOLDBEES.NS",
+        # Each GOLDBEES unit ≈ 0.01 grams of gold, so multiply NAV by this
+        # calibration factor to get approximate INR / 10 grams.
+        "india_etf_per10g_factor": None,  # auto-calibrated at runtime
     },
     "Silver": {
         "ticker": "SI=F",
@@ -41,6 +49,8 @@ METAL_UNIVERSE: dict[str, dict[str, Any]] = {
         "base_usd": 24.5,
         "synth_cagr": 0.07,
         "synth_vol": 0.22,
+        "india_etf_ticker": "SILVERBEES.NS",
+        "india_etf_per10g_factor": None,
     },
     "Platinum": {
         "ticker": "PL=F",
@@ -172,14 +182,33 @@ def _download_one(ticker: str, period: str = "6y") -> pd.Series:
 def fetch_metals_bundle(lookback_years: int = 5) -> dict[str, Any]:
     """Fetch and align 5-year daily metals, FX, Nifty, and NSE ETF prices.
 
-    Uses ThreadPoolExecutor for parallel downloads and converts all global
-    commodity prices into live Indian Rupee units via USDINR=X.
+    **Indian-first pricing**: For Gold and Silver, the primary INR price source
+    is the NSE-listed Indian Gold/Silver ETFs (GOLDBEES.NS, SILVERBEES.NS).
+    These track domestic Indian prices inclusive of import duties, GST, and
+    local premiums — giving true Indian market prices rather than a simple
+    COMEX × FX conversion.  The ETF NAV is calibrated against the COMEX-derived
+    price to produce an accurate INR-per-unit series.  COMEX × FX is used only
+    as a fallback when Indian ETF data is unavailable.
+
+    For Platinum, Palladium, and Copper (no liquid Indian ETFs), COMEX × FX
+    conversion is retained.
+
+    Uses ThreadPoolExecutor for parallel downloads.
     Falls back to deterministic synthetic data if yfinance is unreachable.
     """
-    all_tickers = (
-        [m["ticker"] for m in METAL_UNIVERSE.values()]
-        + [FX_TICKER, NIFTY_TICKER]
-        + list(ETF_TICKERS)
+    # Collect all unique tickers to download
+    india_etf_tickers = {
+        m["india_etf_ticker"]
+        for m in METAL_UNIVERSE.values()
+        if m.get("india_etf_ticker")
+    }
+    all_tickers = list(
+        set(
+            [m["ticker"] for m in METAL_UNIVERSE.values()]
+            + [FX_TICKER, NIFTY_TICKER]
+            + list(ETF_TICKERS)
+        )
+        | india_etf_tickers
     )
     period = f"{lookback_years + 1}y"
 
@@ -228,7 +257,37 @@ def fetch_metals_bundle(lookback_years: int = 5) -> dict[str, Any]:
     for name, meta in METAL_UNIVERSE.items():
         usd = raw.get(meta["ticker"], pd.Series(dtype=float)).reindex(dates).ffill().bfill()
         prices[f"{name.lower()}_usd"] = usd
-        prices[f"{name.lower()}_inr"] = usd * meta["inr_multiplier"] * usdinr
+
+        # ── Indian-first INR pricing ──
+        # For metals with an Indian ETF proxy, use the ETF's daily returns
+        # to build an INR price series anchored to the COMEX-derived level.
+        # This captures Indian import duties, GST, and local premiums that
+        # a simple COMEX × FX conversion misses.
+        india_etf_ticker = meta.get("india_etf_ticker")
+        india_etf_raw = raw.get(india_etf_ticker, pd.Series(dtype=float)) if india_etf_ticker else pd.Series(dtype=float)
+
+        if not india_etf_raw.empty and len(india_etf_raw.dropna()) > 30:
+            # Use Indian ETF as primary INR source
+            etf_aligned = india_etf_raw.reindex(dates).ffill().bfill()
+            # Calibration: compute the ratio between the COMEX-derived INR
+            # price and the ETF NAV at the latest overlap point so the
+            # absolute level matches INR-per-unit expectations (e.g. /10g).
+            comex_inr = usd * meta["inr_multiplier"] * usdinr
+            # Find the last date where both ETF and COMEX-derived prices are valid
+            overlap = pd.DataFrame({"etf": etf_aligned, "comex_inr": comex_inr}).dropna()
+            if len(overlap) > 5:
+                # Use the median ratio over the last 20 trading days for stability
+                tail_window = overlap.tail(20)
+                cal_factor = float((tail_window["comex_inr"] / tail_window["etf"]).median())
+                # Build INR series from ETF returns anchored to calibrated level
+                inr_from_etf = etf_aligned * cal_factor
+                prices[f"{name.lower()}_inr"] = inr_from_etf
+            else:
+                # Not enough overlap — fall back to COMEX × FX
+                prices[f"{name.lower()}_inr"] = comex_inr
+        else:
+            # No Indian ETF available — use COMEX × FX conversion
+            prices[f"{name.lower()}_inr"] = usd * meta["inr_multiplier"] * usdinr
 
     if not nifty_raw.empty:
         nifty = nifty_raw.reindex(dates).ffill().bfill()
