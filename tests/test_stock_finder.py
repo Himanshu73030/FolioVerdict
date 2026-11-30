@@ -1,14 +1,35 @@
 import pandas as pd
+import numpy as np
 
 import stock_finder
 from stock_finder import (
     NSE_UNIVERSE,
+    detect_chart_patterns,
     fetch_fundamentals_batch,
     fetch_stock_fundamentals,
     format_stock_ticker,
     load_batch_ohlcv,
     score_fundamentals,
 )
+
+
+def make_double_bottom_frame():
+    close = np.array([
+        100, 96, 92, 88, 84, 80, 84, 88, 92, 96,
+        92, 86, 82, 80, 84, 88, 94, 98, 102, 104,
+    ], dtype=float)
+    high = close + 1.0
+    low = close - 1.0
+    return pd.DataFrame(
+        {
+            "Open": close,
+            "High": high,
+            "Low": low,
+            "Close": close,
+            "Adj Close": close,
+            "Volume": np.full(len(close), 1_000_000),
+        }
+    )
 
 
 def test_format_stock_ticker():
@@ -104,3 +125,51 @@ def test_fetch_fundamentals_batch_returns_one_entry_per_normalized_symbol(monkey
     assert list(result) == normalized_symbols
     assert len(result) == len(normalized_symbols)
     assert all(result[symbol] == {"ticker": symbol} for symbol in normalized_symbols)
+
+
+def test_detect_chart_patterns_geometry():
+    frame = make_double_bottom_frame()
+    result = detect_chart_patterns(frame)
+    assert result["entry"] > 0
+    assert result["stop_loss"] > 0
+    assert result["target"] > result["entry"]
+    assert result["risk_reward_ratio"] > 0
+    assert set(result["overlay_geometry"]) >= {
+        "pivot_points",
+        "resistance_line",
+        "support_line",
+    }
+
+
+def test_detect_chart_patterns_flat_and_downtrend_fallback_are_bounded():
+    flat_close = pd.Series([50.0] * 40)
+    flat = pd.DataFrame({
+        "Open": flat_close,
+        "High": flat_close + 0.5,
+        "Low": flat_close - 0.5,
+        "Close": flat_close,
+        "Volume": [1000] * 40,
+    })
+    flat_result = detect_chart_patterns(flat)
+
+    down_close = pd.Series([100 - i for i in range(40)], dtype=float)
+    down = pd.DataFrame({
+        "Open": down_close,
+        "High": down_close + 0.5,
+        "Low": down_close - 0.5,
+        "Close": down_close,
+        "Volume": [1000] * 40,
+    })
+    down_result = detect_chart_patterns(down)
+
+    for result in (flat_result, down_result):
+        numbers = [
+            result["confidence_score"],
+            result["entry"],
+            result["stop_loss"],
+            result["target"],
+            result["risk_reward_ratio"],
+        ]
+        assert all(np.isfinite(numbers))
+        assert 0 <= result["confidence_score"] <= 100
+        assert result["risk_reward_ratio"] > 0
