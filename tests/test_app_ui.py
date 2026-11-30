@@ -105,6 +105,25 @@ def test_stock_screener_deep_dive_interactivity():
     assert len(at.dataframe) >= 1
 
 
+def test_stocks_sub_view_switcher_and_top_nav_unchanged():
+    """Verify the Stocks sub-view switcher leaves the seven-item top navigation intact."""
+    at = AppTest.from_file(APP_PATH, default_timeout=45)
+    at.run()
+
+    nav_before = at.segmented_control(key="active_workspace_nav")
+    assert list(nav_before.options) == EXPECTED_OPTION_LABELS
+
+    at.segmented_control(key="active_workspace_nav").set_value(EXPECTED_RAW_WORKSPACES[3])
+    at.run()
+
+    stocks_toggle = at.segmented_control(key="stocks_sub_view_toggle")
+    assert list(stocks_toggle.options) == ["Deep-Dive & Watchlist", "Opportunity Finder"]
+    assert stocks_toggle.value == "Deep-Dive & Watchlist"
+
+    nav_after = at.segmented_control(key="active_workspace_nav")
+    assert list(nav_after.options) == EXPECTED_OPTION_LABELS
+
+
 def test_risk_profile_presets_and_sidebar_weights():
     """Verify risk profile preset changes and reset functionality."""
     at = AppTest.from_file(APP_PATH, default_timeout=45)

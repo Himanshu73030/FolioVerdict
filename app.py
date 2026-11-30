@@ -143,6 +143,11 @@ def _initialize_session() -> None:
         st.session_state["scanned_stocks"] = []
     if "selected_screener_ticker" not in st.session_state:
         st.session_state["selected_screener_ticker"] = DEFAULT_WATCHLIST[0]
+    st.session_state.setdefault("stocks_sub_view_toggle", "Deep-Dive & Watchlist")
+    st.session_state.setdefault("opportunity_investment_term", "Medium-Term")
+    st.session_state.setdefault("opportunity_results", pd.DataFrame())
+    st.session_state.setdefault("opportunity_scan_filters", {})
+    st.session_state.setdefault("opportunity_selected_ticker", None)
     if "last_active_workspace" not in st.session_state:
         st.session_state["last_active_workspace"] = NAV_WORKSPACES[0]
 
@@ -4609,6 +4614,249 @@ def _render_portfolio_audit_workspace(
     st.markdown('</div>', unsafe_allow_html=True)
 
 
+@st.fragment
+def _render_stock_opportunity_finder() -> None:
+    """Render cached, investment-term-aware NSE opportunity discovery and chart inspection."""
+    from stock_finder import find_stock_opportunities, load_batch_ohlcv
+
+    st.markdown(
+        """
+        <div class="workspace-header">
+          <div>
+            <h2 class="workspace-title">NSE Opportunity Finder</h2>
+            <p class="workspace-subtitle">Term-aware ranking across fundamentals, chart structure, and bounded reward-to-risk geometry.</p>
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    term = st.segmented_control(
+        "Investment term",
+        options=["Intraday", "Short-Term", "Medium-Term", "Long-Term"],
+        default="Medium-Term",
+        key="opportunity_investment_term",
+        selection_mode="single",
+        width="content",
+    )
+
+    sectors = [
+        "Technology", "Financial Services", "Consumer Defensive",
+        "Consumer Cyclical", "Industrials", "Healthcare",
+        "Energy", "Basic Materials", "Utilities",
+    ]
+    pattern_options = [
+        "All patterns", "Support", "Reversal", "Continuation",
+        "Breakout", "Triangle", "Pullback", "Consolidation",
+    ]
+
+    filter_col1, filter_col2 = st.columns([2, 1])
+    with filter_col1:
+        selected_sectors = st.multiselect(
+            "Sector",
+            options=sectors,
+            key="opportunity_sector_filter",
+        )
+    with filter_col2:
+        selected_pattern = st.selectbox(
+            "Pattern",
+            options=pattern_options,
+            key="opportunity_pattern_filter",
+        )
+
+    with st.expander("Fundamental thresholds", expanded=False, icon=":material/tune:"):
+        minimum_score = st.slider(
+            "Minimum match score",
+            min_value=0,
+            max_value=100,
+            value=50,
+            step=5,
+            key="opportunity_min_match_score",
+        )
+
+    scan_filters: dict[str, Any] = {
+        "sector": list(selected_sectors),
+        "min_match_score": float(minimum_score),
+    }
+    if selected_pattern != "All patterns":
+        scan_filters["pattern"] = selected_pattern
+
+    if st.button(
+        "Scan opportunities",
+        key="opportunity_scan_button",
+        icon=":material/radar:",
+        width="stretch",
+    ):
+        slot = st.container()
+        with slot.skeleton():
+            try:
+                results = find_stock_opportunities(term, scan_filters)
+            except Exception as exc:
+                results = pd.DataFrame()
+                st.session_state["opportunity_scan_error"] = str(exc)
+            st.session_state["opportunity_results"] = results
+            st.session_state["opportunity_scan_filters"] = scan_filters
+        if not results.empty:
+            st.toast("Opportunity scan complete", icon=":material/check_circle:")
+        else:
+            st.warning("No opportunities matched the selected filters.")
+
+    results = st.session_state.get("opportunity_results")
+    if not isinstance(results, pd.DataFrame):
+        results = pd.DataFrame()
+        st.session_state["opportunity_results"] = results
+
+    if results.empty:
+        st.info("Choose filters and run an opportunity scan.")
+        return
+
+    st.markdown('<p class="section-kicker" style="margin-top:20px">Top opportunities</p>', unsafe_allow_html=True)
+    top_cards = st.columns(3)
+    rank_icons = ("trophy", "medal", "medal")
+    for rank, (_, row) in enumerate(results.head(3).iterrows(), start=1):
+        with top_cards[rank - 1]:
+            entry_target = str(row["Entry / Target (₹)"])
+            st.markdown(
+                f"""<div class="glass-card" style="min-height:150px">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <span style="font-weight:800;color:#F9FAFB">{rank}. {html.escape(str(row['Ticker']))}</span>
+                  <span class="qs-icon-badge">{render_icon(rank_icons[rank - 1], size=14, color="#F59E0B")}</span>
+                </div>
+                <div style="font-size:1.6rem;font-weight:800;color:#34D399;margin-top:10px">{row['Match Score']:.1f}</div>
+                <div style="color:#9CA3AF;font-size:0.78rem">Match score</div>
+                <div style="margin-top:10px;color:#D1D5DB;font-size:0.82rem">{html.escape(str(row['Detected Pattern']))}</div>
+                <div style="color:#9CA3AF;font-size:0.78rem;margin-top:4px">{html.escape(entry_target)}</div>
+                </div>""",
+                unsafe_allow_html=True,
+            )
+
+    st.markdown('<p class="section-kicker" style="margin-top:24px">Opportunity leaderboard</p>', unsafe_allow_html=True)
+    leaderboard = results[
+        [
+            "Ticker", "Sector", "CMP (₹)", "Match Score",
+            "Fundamental Score", "Detected Pattern", "Pattern Confidence (%)",
+            "ROE (%)", "P/E", "Rev Growth (%)", "Entry / Target (₹)",
+            "R:R", "conviction_verdict",
+        ]
+    ].copy()
+    st.dataframe(
+        leaderboard,
+        width="stretch",
+        hide_index=True,
+        column_config={
+            "CMP (₹)": st.column_config.NumberColumn("CMP (₹)", format="₹%.2f"),
+            "Match Score": st.column_config.ProgressColumn("Match Score", min_value=0, max_value=100, format="%.1f"),
+            "Fundamental Score": st.column_config.ProgressColumn("Fundamental Score", min_value=0, max_value=100, format="%.1f"),
+            "Pattern Confidence (%)": st.column_config.ProgressColumn("Pattern Confidence (%)", min_value=0, max_value=100, format="%.1f"),
+            "ROE (%)": st.column_config.NumberColumn("ROE (%)", format="%.2f"),
+            "P/E": st.column_config.NumberColumn("P/E", format="%.2f"),
+            "Rev Growth (%)": st.column_config.NumberColumn("Rev Growth (%)", format="%.2f"),
+            "R:R": st.column_config.NumberColumn("R:R", format="%.2fx"),
+        },
+    )
+
+    st.markdown('<p class="section-kicker" style="margin-top:24px">Chart inspector</p>', unsafe_allow_html=True)
+    ticker_options = results["Ticker"].tolist()
+    previous_selection = st.session_state.get("opportunity_selected_ticker")
+    selected_ticker = st.selectbox(
+        "Select opportunity",
+        options=ticker_options,
+        index=ticker_options.index(previous_selection) if previous_selection in ticker_options else 0,
+        key="opportunity_selected_ticker",
+    )
+    selected = results.loc[results["Ticker"] == selected_ticker].iloc[0]
+
+    data = load_batch_ohlcv([selected_ticker])
+    frame = data.get(selected_ticker, pd.DataFrame())
+    if frame is None or frame.empty:
+        st.warning("Candlestick data is unavailable for the selected stock.")
+        return
+
+    fig = go.Figure()
+    fig.add_trace(go.Candlestick(
+        x=frame.index,
+        open=frame["Open"],
+        high=frame["High"],
+        low=frame["Low"],
+        close=frame["Close"],
+        name=selected_ticker,
+        increasing_line_color="#10B981",
+        decreasing_line_color="#F43F5E",
+    ))
+
+    geometry = selected.get("overlay_geometry") or {}
+    if isinstance(geometry, dict):
+        pivot_points = geometry.get("pivot_points") or []
+        if pivot_points:
+            pivot_x = [frame.index[min(int(point["index"]), len(frame) - 1)] for point in pivot_points]
+            pivot_y = [float(point["price"]) for point in pivot_points]
+            fig.add_trace(go.Scatter(
+                x=pivot_x,
+                y=pivot_y,
+                mode="markers",
+                name="Pivot",
+                marker={"size": 7, "symbol": "circle-open", "color": "#F59E0B"},
+            ))
+
+        resistance = geometry.get("resistance_line", {}).get("price")
+        support = geometry.get("support_line", {}).get("price")
+        if resistance is not None:
+            resistance = float(resistance)
+            fig.add_hline(y=resistance, line_dash="dot", line_color="#22D3EE", annotation_text=f"Resistance {format_inr(resistance, compact=False)}")
+        if support is not None:
+            support = float(support)
+            fig.add_hline(y=support, line_dash="dot", line_color="#A78BFA", annotation_text=f"Support {format_inr(support, compact=False)}")
+
+    entry_target = str(selected["Entry / Target (₹)"])
+    parsed = entry_target.replace("₹", "").replace(",", "").split("/")
+    entry = float(parsed[0].strip()) if len(parsed) == 2 else float(selected["CMP (₹)"])
+    target = float(parsed[1].strip()) if len(parsed) == 2 else entry
+    rr = float(selected["R:R"]) if float(selected["R:R"]) > 0 else 1.0
+    stop = entry - ((target - entry) / rr)
+
+    fig.add_hline(y=entry, line_dash="dash", line_color="#F9FAFB", annotation_text=f"Entry {format_inr(entry, compact=False)}")
+    fig.add_hline(y=stop, line_dash="dash", line_color="#F43F5E", annotation_text=f"Stop {format_inr(stop, compact=False)}")
+    fig.add_hline(y=target, line_dash="dash", line_color="#10B981", annotation_text=f"Target {format_inr(target, compact=False)}")
+
+    fig.update_layout(
+        title=f"{selected_ticker} · {selected['Detected Pattern']}",
+        height=520,
+        xaxis_rangeslider_visible=False,
+        yaxis_title="Price (₹)",
+    )
+    st.plotly_chart(
+        apply_modern_plotly_theme(fig),
+        width="stretch",
+        config=PLOTLY_CONFIG,
+    )
+
+    detail_col1, detail_col2 = st.columns(2)
+    with detail_col1:
+        st.caption("Fundamental strengths")
+        for strength in selected.get("fundamental_strengths", []):
+            st.markdown(f"- {html.escape(str(strength))}")
+    with detail_col2:
+        st.caption("Technical rules")
+        for rule in selected.get("technical_rules", []):
+            st.markdown(f"- {html.escape(str(rule))}")
+
+
+@st.fragment
+def _render_stocks_workspace() -> None:
+    stocks_sub_view = st.segmented_control(
+        "Stocks view",
+        options=["Deep-Dive & Watchlist", "Opportunity Finder"],
+        default="Deep-Dive & Watchlist",
+        key="stocks_sub_view_toggle",
+        selection_mode="single",
+        width="content",
+    )
+    if stocks_sub_view == "Opportunity Finder":
+        _render_stock_opportunity_finder()
+    else:
+        _render_stock_screener()
+
+
 def _dashboard_fragment() -> None:
     with st.sidebar:
         st.markdown('<p class="section-kicker">Portfolio lens</p>', unsafe_allow_html=True)
@@ -4788,7 +5036,7 @@ def _dashboard_fragment() -> None:
         elif active_workspace == NAV_WORKSPACES[2]:
             _render_regulatory_workspace(peer_pool, rated, _current_weights(), float(st.session_state["risk_free_rate"]) / 100)
         elif active_workspace == NAV_WORKSPACES[3]:
-            _render_stock_screener()
+            _render_stocks_workspace()
         elif active_workspace == NAV_WORKSPACES[4]:
             _render_metals_workspace(peer_pool, rated, histories, float(st.session_state["risk_free_rate"]) / 100)
         elif active_workspace == NAV_WORKSPACES[5]:

@@ -10,6 +10,34 @@ import html
 
 # Lucide-style vector paths with viewBox 0 0 24 24, stroke-width 1.85
 SVG_PATHS: dict[str, str] = {
+    # Opportunity Finder: broad market scan / radar
+    "radar": (
+        '<circle cx="12" cy="12" r="2" />'
+        '<circle cx="12" cy="12" r="6" />'
+        '<circle cx="12" cy="12" r="10" />'
+        '<line x1="12" y1="12" x2="20" y2="7" />'
+    ),
+    # Opportunity Finder: chart crosshair and trade geometry
+    "crosshair": (
+        '<circle cx="12" cy="12" r="7" />'
+        '<line x1="12" y1="2" x2="12" y2="7" />'
+        '<line x1="12" y1="17" x2="12" y2="22" />'
+        '<line x1="2" y1="12" x2="7" y2="12" />'
+        '<line x1="17" y1="12" x2="22" y2="12" />'
+    ),
+    # Opportunity Finder: setup taxonomy / branch
+    "git_branch": (
+        '<line x1="6" y1="3" x2="6" y2="15" />'
+        '<circle cx="18" cy="6" r="3" />'
+        '<circle cx="6" cy="18" r="3" />'
+        '<path d="M18 9a9 9 0 0 1-9 9" />'
+    ),
+    # Opportunity Finder: sector / issuer coverage
+    "building_2": (
+        '<path d="M6 22V2h12v20" />'
+        '<path d="M2 22h20" />'
+        '<path d="M9 6h2M13 6h2M9 10h2M13 10h2M9 14h2M13 14h2M9 18h2M13 18h2" />'
+    ),
     # Brand logo: minimal faceted diamond / quantum spark
     "brand_logo": (
         '<path d="M12 2L2 12l10 10 10-10L12 2z" />'
