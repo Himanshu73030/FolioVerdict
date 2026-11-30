@@ -32,3 +32,9 @@ Completed.
 ## Concerns
 
 - No unresolved implementation concerns.
+
+## Fix Round 1 Evidence
+
+- Red: added regression coverage for the exact Double Bottom name, fixed pivot distance, stale trough pairs, and current-price distance from the neckline; the four new/updated checks failed against the pre-fix implementation.
+- Green: both `find_peaks` calls now use `distance=6`; Double Bottom candidates require a recent right trough (within `max(10, n // 4)` bars) and current price within `max(2 * ATR, 3% of neckline)`; the emitted pattern name is `Double Bottom (W Reversal)`.
+- Verification: `./.venv/bin/python -m pytest tests/test_stock_finder.py -v` passed with 15 tests.

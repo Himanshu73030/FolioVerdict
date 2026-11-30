@@ -130,6 +130,7 @@ def test_fetch_fundamentals_batch_returns_one_entry_per_normalized_symbol(monkey
 def test_detect_chart_patterns_geometry():
     frame = make_double_bottom_frame()
     result = detect_chart_patterns(frame)
+    assert result["pattern_name"] == "Double Bottom (W Reversal)"
     assert result["entry"] > 0
     assert result["stop_loss"] > 0
     assert result["target"] > result["entry"]
@@ -139,6 +140,55 @@ def test_detect_chart_patterns_geometry():
         "resistance_line",
         "support_line",
     }
+
+
+def test_detect_chart_patterns_uses_six_bar_pivot_distance(monkeypatch):
+    original_find_peaks = stock_finder.scipy.signal.find_peaks
+    distances = []
+
+    def find_peaks(*args, **kwargs):
+        distances.append(kwargs.get("distance"))
+        return original_find_peaks(*args, **kwargs)
+
+    monkeypatch.setattr(stock_finder.scipy.signal, "find_peaks", find_peaks)
+
+    detect_chart_patterns(make_double_bottom_frame())
+
+    assert distances == [6, 6]
+
+
+def test_detect_chart_patterns_rejects_stale_double_bottom():
+    frame = make_double_bottom_frame()
+    stale_prices = np.full(40, 99.0)
+    stale = pd.DataFrame({
+        "Open": stale_prices,
+        "High": stale_prices + 1.0,
+        "Low": stale_prices - 1.0,
+        "Close": stale_prices,
+        "Adj Close": stale_prices,
+        "Volume": np.full(len(stale_prices), 1_000_000),
+    })
+
+    result = detect_chart_patterns(pd.concat([frame, stale], ignore_index=True))
+
+    assert not result["pattern_name"].startswith("Double Bottom")
+
+
+def test_detect_chart_patterns_rejects_double_bottom_far_from_neckline():
+    frame = make_double_bottom_frame()
+    breakout_prices = np.array([108, 114, 120, 126], dtype=float)
+    breakout = pd.DataFrame({
+        "Open": breakout_prices,
+        "High": breakout_prices + 1.0,
+        "Low": breakout_prices - 1.0,
+        "Close": breakout_prices,
+        "Adj Close": breakout_prices,
+        "Volume": np.full(len(breakout_prices), 1_000_000),
+    })
+
+    result = detect_chart_patterns(pd.concat([frame, breakout], ignore_index=True))
+
+    assert not result["pattern_name"].startswith("Double Bottom")
 
 
 def test_detect_chart_patterns_flat_and_downtrend_fallback_are_bounded():

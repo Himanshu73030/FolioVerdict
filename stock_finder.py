@@ -332,10 +332,10 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
 
     prominence = max(0.5 * atr, abs(float(np.mean(close))) * 1e-6)
     peaks, peak_properties = scipy.signal.find_peaks(
-        close, prominence=prominence, distance=max(3, n // 30)
+        close, prominence=prominence, distance=6
     )
     troughs, trough_properties = scipy.signal.find_peaks(
-        -close, prominence=prominence, distance=max(3, n // 30)
+        -close, prominence=prominence, distance=6
     )
 
     candidates: list[dict[str, Any]] = []
@@ -357,6 +357,8 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
                 right = int(troughs[right_position])
                 if right - left < max(5, n // 15):
                     continue
+                if n - 1 - right > max(10, n // 4):
+                    continue
                 left_price = float(close[left])
                 right_price = float(close[right])
                 tolerance = max(1.5 * atr, 0.03 * max(abs(left_price), abs(right_price)))
@@ -374,23 +376,28 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
                 else float(max(close[left], close[right]) + 1.5 * atr)
             )
             bottom = min(float(close[left]), float(close[right]))
-            entry = max(neckline, float(close[-1]) * 0.995)
-            stop = bottom - 0.5 * atr
-            target = entry + 2.0 * (entry - stop)
-            confidence = 88.0
-            candidates.append(_pattern_result(
-                "Double Bottom",
-                "Reversal",
-                confidence,
-                entry,
-                stop,
-                target,
-                pivot_points,
-                resistance=max(neckline, entry),
-                support=bottom,
-                rules=["two ATR-prominent troughs", "neckline resistance", "bounded geometry"],
-                structure="W-shaped base",
-            ))
+            if abs(float(close[-1]) - neckline) <= max(2.0 * atr, 0.03 * abs(neckline)):
+                entry = max(neckline, float(close[-1]) * 0.995)
+                stop = bottom - 0.5 * atr
+                target = entry + 2.0 * (entry - stop)
+                candidates.append(_pattern_result(
+                    "Double Bottom (W Reversal)",
+                    "Reversal",
+                    88.0,
+                    entry,
+                    stop,
+                    target,
+                    pivot_points,
+                    resistance=max(neckline, entry),
+                    support=bottom,
+                    rules=[
+                        "two ATR-prominent troughs",
+                        "recent trough pair",
+                        "current price near neckline",
+                        "bounded geometry",
+                    ],
+                    structure="W-shaped base",
+                ))
 
     if n >= 20:
         first_third = close[:n // 3]
