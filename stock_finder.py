@@ -88,28 +88,31 @@ _OPPORTUNITY_COLUMNS = [
 _TERM_WEIGHTS = {
     "intraday": {
         "fundamental": 0.10,
-        "technical": 0.65,
-        "growth": 0.05,
-        "risk_reward": 0.20,
+        "technical": 0.50,
+        "risk_reward": 0.40,
     },
     "short-term": {
-        "fundamental": 0.20,
-        "technical": 0.50,
-        "growth": 0.10,
-        "risk_reward": 0.20,
+        "fundamental": 0.25,
+        "technical": 0.35,
+        "risk_reward": 0.40,
     },
     "medium-term": {
-        "fundamental": 0.35,
-        "technical": 0.45,
-        "growth": 0.10,
-        "risk_reward": 0.10,
+        "fundamental": 0.45,
+        "technical": 0.25,
+        "risk_reward": 0.30,
     },
     "long-term": {
         "fundamental": 0.70,
-        "technical": 0.10,
-        "growth": 0.15,
-        "risk_reward": 0.05,
+        "technical": 0.15,
+        "risk_reward": 0.15,
     },
+}
+_TERM_ALIASES = {
+    "short-term-(swing)": "short-term",
+    "short-term-/-swing-(2–12-weeks)": "short-term",
+    "short-term-/-swing-(2-12-weeks)": "short-term",
+    "short-term-(swing-1-12w)": "short-term",
+    "short-term-(swing-1-12-weeks)": "short-term",
 }
 
 
@@ -813,6 +816,7 @@ def find_stock_opportunities(
     """Rank NSE opportunities using a term-specific blend of fundamentals and setups."""
     term = str(investment_term or "").strip().casefold().replace("_", "-")
     term = "-".join(term.split())
+    term = _TERM_ALIASES.get(term, term)
     if term not in _TERM_WEIGHTS:
         raise ValueError(
             "investment_term must be Intraday, Short-Term, Medium-Term, or Long-Term"
@@ -931,11 +935,6 @@ def find_stock_opportunities(
         growth = _finite_number(info, "revenueGrowth")
         if growth is None:
             growth = _finite_number(info, "earningsGrowth")
-        growth_score = (
-            float(np.clip(50.0 + growth * 100.0, 0.0, 100.0))
-            if growth is not None
-            else 50.0
-        )
         if term == "intraday":
             intraday_frame = intraday_data.get(symbol)
             if not isinstance(intraday_frame, pd.DataFrame) or intraday_frame.empty:
@@ -957,7 +956,6 @@ def find_stock_opportunities(
         match_score = round(
             fundamental_score * weights["fundamental"]
             + technical_score * weights["technical"]
-            + growth_score * weights["growth"]
             + risk_reward_score * weights["risk_reward"],
             2,
         )

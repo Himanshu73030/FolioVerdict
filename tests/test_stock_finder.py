@@ -274,7 +274,7 @@ def _opportunity_data(monkeypatch):
             "confidence_score": 95.0 if is_tech else 20.0,
             "entry": 102.0,
             "target": 108.0 if is_tech else 103.0,
-            "risk_reward_ratio": 3.0 if is_tech else 1.0,
+            "risk_reward_ratio": 2.0 if is_tech else 1.0,
             "overlay_geometry": {"support_line": {}, "resistance_line": {}},
             "rules_triggered": ["synthetic setup"],
         }
@@ -295,6 +295,55 @@ def test_find_stock_opportunities_adapts_rank_to_investment_term(monkeypatch):
 
     assert medium.iloc[0]["Ticker"] == "TECH.NS"
     assert long.iloc[0]["Ticker"] == "QUALITY.NS"
+
+
+def test_find_stock_opportunities_uses_exact_term_weight_maps():
+    assert stock_finder._TERM_WEIGHTS == {
+        "intraday": {
+            "fundamental": 0.10,
+            "technical": 0.50,
+            "risk_reward": 0.40,
+        },
+        "short-term": {
+            "fundamental": 0.25,
+            "technical": 0.35,
+            "risk_reward": 0.40,
+        },
+        "medium-term": {
+            "fundamental": 0.45,
+            "technical": 0.25,
+            "risk_reward": 0.30,
+        },
+        "long-term": {
+            "fundamental": 0.70,
+            "technical": 0.15,
+            "risk_reward": 0.15,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "investment_term",
+    [
+        "Short-Term (Swing)",
+        "Short-Term / Swing (2–12 Weeks)",
+        "Short-Term (Swing 1-12W)",
+        "Short-Term (Swing 1-12 Weeks)",
+    ],
+)
+def test_find_stock_opportunities_accepts_short_term_swing_aliases(
+    investment_term, monkeypatch
+):
+    universe = _opportunity_data(monkeypatch)
+
+    alias_scores = find_stock_opportunities(investment_term, universe=universe)[
+        "Match Score"
+    ].tolist()
+    short_term_scores = find_stock_opportunities("Short-Term", universe=universe)[
+        "Match Score"
+    ].tolist()
+
+    assert alias_scores == short_term_scores
 
 
 def test_find_stock_opportunities_applies_sector_pattern_and_score_filters(monkeypatch):
