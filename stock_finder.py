@@ -67,6 +67,50 @@ NSE_UNIVERSE: list[str] = [
 
 _OHLCV_COLUMNS = ["Open", "High", "Low", "Close", "Adj Close", "Volume"]
 _BATCH_SIZE = 20
+_OPPORTUNITY_COLUMNS = [
+    "Ticker",
+    "Sector",
+    "CMP (₹)",
+    "Match Score",
+    "Fundamental Score",
+    "Detected Pattern",
+    "Pattern Confidence (%)",
+    "ROE (%)",
+    "P/E",
+    "Rev Growth (%)",
+    "Entry / Target (₹)",
+    "R:R",
+    "conviction_verdict",
+    "overlay_geometry",
+    "fundamental_strengths",
+    "technical_rules",
+]
+_TERM_WEIGHTS = {
+    "intraday": {
+        "fundamental": 0.10,
+        "technical": 0.65,
+        "growth": 0.05,
+        "risk_reward": 0.20,
+    },
+    "short-term": {
+        "fundamental": 0.20,
+        "technical": 0.50,
+        "growth": 0.10,
+        "risk_reward": 0.20,
+    },
+    "medium-term": {
+        "fundamental": 0.35,
+        "technical": 0.45,
+        "growth": 0.10,
+        "risk_reward": 0.10,
+    },
+    "long-term": {
+        "fundamental": 0.70,
+        "technical": 0.10,
+        "growth": 0.15,
+        "risk_reward": 0.05,
+    },
+}
 
 
 def format_stock_ticker(ticker: str) -> str:
@@ -153,6 +197,55 @@ def load_batch_ohlcv(symbols: list[str]) -> dict[str, pd.DataFrame]:
         for start in range(0, len(formatted_symbols), _BATCH_SIZE):
             batch_symbols = tuple(formatted_symbols[start : start + _BATCH_SIZE])
             futures[executor.submit(_download_batch_cached, batch_symbols)] = batch_symbols
+
+        for future in as_completed(futures):
+            batch_symbols = futures[future]
+            try:
+                batch = future.result()
+            except Exception:
+                batch = pd.DataFrame()
+            for symbol in batch_symbols:
+                results[symbol] = _extract_ticker_frame(batch, symbol, batch_symbols)
+
+    return {symbol: results[symbol] for symbol in formatted_symbols}
+
+
+@st.cache_data(ttl=900, show_spinner=False)
+def _download_intraday_batch_cached(symbols: tuple[str, ...]) -> pd.DataFrame:
+    try:
+        return yf.download(
+            tickers=list(symbols),
+            period="5d",
+            interval="5m",
+            group_by="ticker",
+            auto_adjust=False,
+            progress=False,
+            threads=False,
+        )
+    except Exception:
+        return pd.DataFrame()
+
+
+def load_batch_intraday_ohlcv(
+    symbols: list[str],
+) -> dict[str, pd.DataFrame]:
+    """Load cached five-minute bars in bounded batches, safely omitting failures."""
+    formatted_symbols = list(
+        dict.fromkeys(filter(None, map(format_stock_ticker, symbols)))
+    )
+    if not formatted_symbols:
+        return {}
+
+    results: dict[str, pd.DataFrame] = {}
+    with ThreadPoolExecutor(
+        max_workers=min(4, (len(formatted_symbols) + _BATCH_SIZE - 1) // _BATCH_SIZE)
+    ) as executor:
+        futures = {}
+        for start in range(0, len(formatted_symbols), _BATCH_SIZE):
+            batch_symbols = tuple(formatted_symbols[start : start + _BATCH_SIZE])
+            futures[
+                executor.submit(_download_intraday_batch_cached, batch_symbols)
+            ] = batch_symbols
 
         for future in as_completed(futures):
             batch_symbols = futures[future]
@@ -628,4 +721,303 @@ def _neutral_chart_result(
         support=support,
         rules=["insufficient or no confirmed continuation pattern"],
         structure="Structural fallback",
+    )
+
+
+def _opportunity_score_value(value: Any, default: float = 50.0) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def _intraday_technical_score(frame: pd.DataFrame) -> tuple[float, list[str]]:
+    """Score five-minute VWAP, relative volume, and RSI signals defensively."""
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return 50.0, ["Intraday data unavailable; neutral technical score"]
+
+    if isinstance(frame.index, pd.DatetimeIndex):
+        try:
+            latest_session = frame.index[-1].date()
+            frame = frame.loc[frame.index.date == latest_session]
+        except (AttributeError, TypeError):
+            pass
+    columns = {str(column).strip().casefold(): column for column in frame.columns}
+
+    required = ("close", "high", "low", "volume")
+    if any(name not in columns for name in required):
+        return 50.0, ["Intraday data unavailable; neutral technical score"]
+    bars = pd.DataFrame(
+        {
+            name: pd.to_numeric(frame[columns[name]], errors="coerce")
+            for name in required
+        },
+        index=frame.index,
+    ).replace([np.inf, -np.inf], np.nan).dropna()
+    if bars.empty:
+        return 50.0, ["Intraday data unavailable; neutral technical score"]
+    close, high, low, volume = (
+        bars[name].to_numpy(dtype=float) for name in required
+    )
+    valid_volume = np.maximum(volume, 0.0)
+    current = float(close[-1])
+
+    typical = (high + low + close) / 3.0
+    total_volume = float(np.sum(valid_volume))
+    vwap = (
+        float(np.sum(typical * valid_volume) / total_volume)
+        if total_volume > 0
+        else current
+    )
+    vwap_score = float(
+        np.clip(50.0 + ((current - vwap) / max(abs(vwap), 1e-9)) * 2000.0, 0, 100)
+    )
+
+    changes = np.diff(close)
+    recent_changes = changes[-14:]
+    gains = np.maximum(recent_changes, 0.0)
+    losses = np.maximum(-recent_changes, 0.0)
+    average_gain = float(np.mean(gains)) if gains.size else 0.0
+    average_loss = float(np.mean(losses)) if losses.size else 0.0
+    if average_loss == 0:
+        rsi = 100.0 if average_gain > 0 else 50.0
+    else:
+        rsi = 100.0 - 100.0 / (1.0 + average_gain / average_loss)
+    rsi_score = float(np.clip(100.0 - abs(rsi - 62.0) * 1.5, 0, 100))
+
+    baseline_volume = valid_volume[-21:-1]
+    if baseline_volume.size == 0:
+        baseline_volume = valid_volume[:-1]
+    average_volume = float(np.mean(baseline_volume)) if baseline_volume.size else 0.0
+    rvol = (
+        float(valid_volume[-1] / average_volume)
+        if average_volume > 0
+        else 1.0
+    )
+    rvol_score = float(np.clip(50.0 + (rvol - 1.0) * 25.0, 0, 100))
+
+    rules = [
+        "Price above VWAP" if current >= vwap else "Price below VWAP",
+        f"RVOL {rvol:.2f}x",
+        f"RSI(14) {rsi:.1f}",
+    ]
+    return round(0.4 * vwap_score + 0.3 * rvol_score + 0.3 * rsi_score, 2), rules
+
+
+def find_stock_opportunities(
+    investment_term: str,
+    filters: dict[str, Any] | None = None,
+    universe: list[str] | None = None,
+) -> pd.DataFrame:
+    """Rank NSE opportunities using a term-specific blend of fundamentals and setups."""
+    term = str(investment_term or "").strip().casefold().replace("_", "-")
+    term = "-".join(term.split())
+    if term not in _TERM_WEIGHTS:
+        raise ValueError(
+            "investment_term must be Intraday, Short-Term, Medium-Term, or Long-Term"
+        )
+
+    symbols = list(
+        dict.fromkeys(
+            filter(
+                None,
+                map(
+                    format_stock_ticker,
+                    NSE_UNIVERSE if universe is None else universe,
+                ),
+            )
+        )
+    )
+    if not symbols:
+        return pd.DataFrame(columns=_OPPORTUNITY_COLUMNS)
+
+    try:
+        daily_data = load_batch_ohlcv(symbols)
+    except Exception:
+        daily_data = {}
+    if not isinstance(daily_data, dict):
+        daily_data = {}
+    try:
+        fundamentals_data = fetch_fundamentals_batch(symbols)
+    except Exception:
+        fundamentals_data = {}
+    if not isinstance(fundamentals_data, dict):
+        fundamentals_data = {}
+    intraday_data: dict[str, pd.DataFrame] = {}
+    if term == "intraday":
+        try:
+            intraday_data = load_batch_intraday_ohlcv(symbols)
+        except Exception:
+            intraday_data = {}
+    if not isinstance(intraday_data, dict):
+        intraday_data = {}
+
+    filters = filters if isinstance(filters, dict) else {}
+    sector_filter = filters.get("sector")
+    pattern_filter = filters.get("pattern", filters.get("required_pattern"))
+    minimum_score = _opportunity_score_value(
+        filters.get("min_match_score", filters.get("min_score", 0.0)),
+        default=0.0,
+    )
+    if isinstance(sector_filter, str):
+        sector_filter = [sector_filter]
+    accepted_sectors = (
+        {str(value).strip().casefold() for value in sector_filter}
+        if isinstance(sector_filter, (list, tuple, set))
+        else set()
+    )
+    if isinstance(pattern_filter, str):
+        pattern_filter = [pattern_filter]
+    accepted_patterns = (
+        [str(value).strip().casefold() for value in pattern_filter if str(value).strip()]
+        if isinstance(pattern_filter, (list, tuple, set))
+        else []
+    )
+
+    rows: list[dict[str, Any]] = []
+    weights = _TERM_WEIGHTS[term]
+    for symbol in symbols:
+        info = fundamentals_data.get(symbol, {})
+        info = info if isinstance(info, dict) else {}
+        daily = daily_data.get(symbol, _empty_ohlcv())
+        if not isinstance(daily, pd.DataFrame):
+            daily = _empty_ohlcv()
+
+        try:
+            pattern = detect_chart_patterns(daily)
+        except Exception:
+            pattern = _neutral_chart_result("Insufficient Data", "Structural fallback")
+        if not isinstance(pattern, dict):
+            pattern = _neutral_chart_result("Insufficient Data", "Structural fallback")
+
+        close_column = next(
+            (
+                column
+                for column in daily.columns
+                if str(column).strip().casefold() == "close"
+            ),
+            None,
+        )
+        current_price = None
+        if close_column is not None and not daily.empty:
+            closes = pd.to_numeric(daily[close_column], errors="coerce").dropna()
+            if not closes.empty:
+                close_price = float(closes.iloc[-1])
+                if math.isfinite(close_price) and close_price > 0:
+                    current_price = close_price
+        if current_price is None:
+            for key in ("currentPrice", "regularMarketPrice", "previousClose"):
+                current_price = _finite_number(info, key)
+                if current_price is not None and current_price > 0:
+                    break
+                current_price = None
+        if current_price is None or current_price <= 0:
+            continue
+
+        fundamental = score_fundamentals(info)
+        fundamental_score = float(fundamental["fundamental_score"])
+        confidence = float(
+            np.clip(
+                _opportunity_score_value(pattern.get("confidence_score"), 35.0),
+                0.0,
+                100.0,
+            )
+        )
+        risk_reward = max(
+            0.0,
+            _opportunity_score_value(pattern.get("risk_reward_ratio"), 0.0),
+        )
+        growth = _finite_number(info, "revenueGrowth")
+        if growth is None:
+            growth = _finite_number(info, "earningsGrowth")
+        growth_score = (
+            float(np.clip(50.0 + growth * 100.0, 0.0, 100.0))
+            if growth is not None
+            else 50.0
+        )
+        if term == "intraday":
+            intraday_frame = intraday_data.get(symbol)
+            if not isinstance(intraday_frame, pd.DataFrame) or intraday_frame.empty:
+                technical_score = 50.0
+                technical_rules = [
+                    "Intraday data unavailable; neutral technical score"
+                ]
+            else:
+                technical_score, technical_rules = _intraday_technical_score(
+                    intraday_frame
+                )
+        else:
+            technical_score = confidence
+            technical_rules = list(pattern.get("rules_triggered") or [])
+            if not technical_rules:
+                technical_rules = ["Pattern confidence used as technical signal"]
+
+        risk_reward_score = float(np.clip(risk_reward, 0.0, 5.0) * 20.0)
+        match_score = round(
+            fundamental_score * weights["fundamental"]
+            + technical_score * weights["technical"]
+            + growth_score * weights["growth"]
+            + risk_reward_score * weights["risk_reward"],
+            2,
+        )
+
+        sector = str(info.get("sector") or "Unknown")
+        detected_pattern = str(pattern.get("pattern_name") or "Insufficient Data")
+        if accepted_sectors and sector.strip().casefold() not in accepted_sectors:
+            continue
+        if accepted_patterns and not any(
+            requested in detected_pattern.casefold() for requested in accepted_patterns
+        ):
+            continue
+        if match_score < minimum_score:
+            continue
+
+        roe = _finite_number(info, "returnOnEquity")
+        pe = _finite_number(info, "trailingPE")
+        strengths = [
+            label.replace("_", " ").title()
+            for label, score in fundamental.get("components", {}).items()
+            if _opportunity_score_value(score, 50.0) >= 65.0
+        ]
+        entry = _opportunity_score_value(pattern.get("entry"), current_price)
+        target = _opportunity_score_value(pattern.get("target"), current_price)
+        verdict = (
+            "Strong Buy"
+            if match_score >= 80
+            else "Buy"
+            if match_score >= 65
+            else "Watch"
+            if match_score >= 50
+            else "Avoid"
+        )
+        rows.append(
+            {
+                "Ticker": symbol,
+                "Sector": sector,
+                "CMP (₹)": round(current_price, 2),
+                "Match Score": match_score,
+                "Fundamental Score": fundamental_score,
+                "Detected Pattern": detected_pattern,
+                "Pattern Confidence (%)": round(confidence, 2),
+                "ROE (%)": round(roe * 100.0, 2) if roe is not None else np.nan,
+                "P/E": round(pe, 2) if pe is not None else np.nan,
+                "Rev Growth (%)": (
+                    round(growth * 100.0, 2) if growth is not None else np.nan
+                ),
+                "Entry / Target (₹)": f"₹{entry:,.2f} / ₹{target:,.2f}",
+                "R:R": round(risk_reward, 2),
+                "conviction_verdict": verdict,
+                "overlay_geometry": pattern.get("overlay_geometry") or {},
+                "fundamental_strengths": strengths,
+                "technical_rules": technical_rules,
+            }
+        )
+
+    if not rows:
+        return pd.DataFrame(columns=_OPPORTUNITY_COLUMNS)
+    return (
+        pd.DataFrame(rows, columns=_OPPORTUNITY_COLUMNS)
+        .sort_values(["Match Score", "Ticker"], ascending=[False, True], kind="mergesort")
+        .reset_index(drop=True)
     )

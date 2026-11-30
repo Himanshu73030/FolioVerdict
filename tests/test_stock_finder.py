@@ -1,5 +1,6 @@
 import pandas as pd
 import numpy as np
+import pytest
 
 import stock_finder
 from stock_finder import (
@@ -9,6 +10,7 @@ from stock_finder import (
     fetch_stock_fundamentals,
     format_stock_ticker,
     load_batch_ohlcv,
+    find_stock_opportunities,
     score_fundamentals,
 )
 
@@ -223,3 +225,209 @@ def test_detect_chart_patterns_flat_and_downtrend_fallback_are_bounded():
         assert all(np.isfinite(numbers))
         assert 0 <= result["confidence_score"] <= 100
         assert result["risk_reward_ratio"] > 0
+
+
+def _opportunity_data(monkeypatch):
+    tickers = ["TECH", "QUALITY"]
+    daily = {
+        f"{ticker}.NS": pd.DataFrame(
+            {
+                "Open": [99.0, 100.0],
+                "High": [101.0, 102.0 if ticker == "TECH" else 101.0],
+                "Low": [98.0, 99.0],
+                "Close": [100.0, 101.0 if ticker == "TECH" else 100.0],
+                "Volume": [1000.0, 1200.0],
+            }
+        )
+        for ticker in tickers
+    }
+    fundamentals = {
+        "TECH.NS": {
+            "sector": "Technology",
+            "currentPrice": 101.0,
+            "returnOnEquity": 0.05,
+            "profitMargins": 0.05,
+            "earningsGrowth": 0.10,
+            "revenueGrowth": 0.10,
+            "trailingPE": 45.0,
+            "priceToBook": 5.0,
+            "debtToEquity": 120.0,
+        },
+        "QUALITY.NS": {
+            "sector": "Financial Services",
+            "currentPrice": 101.0,
+            "returnOnEquity": 0.35,
+            "profitMargins": 0.30,
+            "earningsGrowth": 0.25,
+            "revenueGrowth": 0.25,
+            "trailingPE": 15.0,
+            "priceToBook": 1.5,
+            "debtToEquity": 180.0,
+        },
+    }
+
+    def pattern(frame):
+        technical = float(frame["Close"].iloc[-1])
+        is_tech = technical == 101.0
+        return {
+            "pattern_name": "Bull Flag" if is_tech else "Support Pullback",
+            "confidence_score": 95.0 if is_tech else 20.0,
+            "entry": 102.0,
+            "target": 108.0 if is_tech else 103.0,
+            "risk_reward_ratio": 3.0 if is_tech else 1.0,
+            "overlay_geometry": {"support_line": {}, "resistance_line": {}},
+            "rules_triggered": ["synthetic setup"],
+        }
+
+    monkeypatch.setattr(stock_finder, "load_batch_ohlcv", lambda symbols: daily)
+    monkeypatch.setattr(
+        stock_finder, "fetch_fundamentals_batch", lambda symbols: fundamentals
+    )
+    monkeypatch.setattr(stock_finder, "detect_chart_patterns", pattern)
+    return tickers
+
+
+def test_find_stock_opportunities_adapts_rank_to_investment_term(monkeypatch):
+    universe = _opportunity_data(monkeypatch)
+
+    medium = find_stock_opportunities("Medium-Term", universe=universe)
+    long = find_stock_opportunities("Long-Term", universe=universe)
+
+    assert medium.iloc[0]["Ticker"] == "TECH.NS"
+    assert long.iloc[0]["Ticker"] == "QUALITY.NS"
+
+
+def test_find_stock_opportunities_applies_sector_pattern_and_score_filters(monkeypatch):
+    universe = _opportunity_data(monkeypatch)
+
+    filtered = find_stock_opportunities(
+        "Medium-Term",
+        {
+            "sector": ["Financial Services"],
+            "pattern": "Support",
+            "min_match_score": 40,
+        },
+        universe=universe,
+    )
+
+    assert list(filtered["Ticker"]) == ["QUALITY.NS"]
+    assert set(filtered.columns) == {
+        "Ticker",
+        "Sector",
+        "CMP (₹)",
+        "Match Score",
+        "Fundamental Score",
+        "Detected Pattern",
+        "Pattern Confidence (%)",
+        "ROE (%)",
+        "P/E",
+        "Rev Growth (%)",
+        "Entry / Target (₹)",
+        "R:R",
+        "conviction_verdict",
+        "overlay_geometry",
+        "fundamental_strengths",
+        "technical_rules",
+    }
+    assert find_stock_opportunities(
+        "Medium-Term",
+        {
+            "sector": ["Financial Services"],
+            "pattern": "Support",
+            "min_match_score": 100,
+        },
+        universe=universe,
+    ).empty
+
+
+def test_find_stock_opportunities_returns_empty_schema_when_data_unavailable(monkeypatch):
+    monkeypatch.setattr(stock_finder, "load_batch_ohlcv", lambda _symbols: {})
+    monkeypatch.setattr(stock_finder, "fetch_fundamentals_batch", lambda _symbols: {})
+
+    frame = find_stock_opportunities("Medium-Term", universe=["MISSING"])
+
+    assert frame.empty
+    assert list(frame.columns) == [
+        "Ticker",
+        "Sector",
+        "CMP (₹)",
+        "Match Score",
+        "Fundamental Score",
+        "Detected Pattern",
+        "Pattern Confidence (%)",
+        "ROE (%)",
+        "P/E",
+        "Rev Growth (%)",
+        "Entry / Target (₹)",
+        "R:R",
+        "conviction_verdict",
+        "overlay_geometry",
+        "fundamental_strengths",
+        "technical_rules",
+    ]
+
+
+def test_find_stock_opportunities_uses_fundamental_price_fallback(monkeypatch):
+    def unavailable(_symbols):
+        raise RuntimeError("market data unavailable")
+
+    monkeypatch.setattr(stock_finder, "load_batch_ohlcv", unavailable)
+    monkeypatch.setattr(
+        stock_finder,
+        "fetch_fundamentals_batch",
+        lambda _symbols: {
+            "FALLBACK.NS": {
+                "sector": "Industrials",
+                "currentPrice": 55.0,
+            }
+        },
+    )
+
+    frame = find_stock_opportunities("Medium-Term", universe=["FALLBACK"])
+
+    assert list(frame["Ticker"]) == ["FALLBACK.NS"]
+    assert frame.iloc[0]["CMP (₹)"] == 55.0
+    assert frame.iloc[0]["Detected Pattern"] == "Insufficient Data"
+
+
+def test_find_stock_opportunities_intraday_uses_vwap_rvol_and_rsi(monkeypatch):
+    universe = _opportunity_data(monkeypatch)
+    closes = np.linspace(100.0, 104.0, 20)
+    intraday = pd.DataFrame(
+        {
+            "Open": closes,
+            "High": closes + 0.2,
+            "Low": closes - 0.2,
+            "Close": closes,
+            "Volume": [1000.0] * 19 + [3000.0],
+        }
+    )
+    monkeypatch.setattr(
+        stock_finder,
+        "load_batch_intraday_ohlcv",
+        lambda symbols: {f"{symbol}.NS": intraday for symbol in ("TECH", "QUALITY")},
+    )
+
+    frame = find_stock_opportunities("Intraday", universe=universe)
+
+    assert len(frame) == 2
+    assert all(any("VWAP" in rule for rule in rules) for rules in frame["technical_rules"])
+    assert all(any("RVOL" in rule for rule in rules) for rules in frame["technical_rules"])
+    assert all(any("RSI" in rule for rule in rules) for rules in frame["technical_rules"])
+
+
+def test_find_stock_opportunities_uses_neutral_intraday_fallback(monkeypatch):
+    universe = _opportunity_data(monkeypatch)
+    monkeypatch.setattr(stock_finder, "load_batch_intraday_ohlcv", lambda _symbols: {})
+
+    frame = find_stock_opportunities("Intraday", universe=universe)
+
+    assert all(
+        rules == ["Intraday data unavailable; neutral technical score"]
+        for rules in frame["technical_rules"]
+    )
+
+
+def test_find_stock_opportunities_term_validation():
+    with pytest.raises(ValueError):
+        find_stock_opportunities("Unknown-Term")
