@@ -217,6 +217,30 @@ def _calculate_sma(series: pd.Series, window: int) -> pd.Series:
     return pd.to_numeric(series, errors="coerce").rolling(window=window, min_periods=1).mean()
 
 
+def _sanitize_ohlcv(df: pd.DataFrame) -> pd.DataFrame:
+    """Drop unusable OHLCV rows and forward-fill the latest valid market values."""
+    if df is None or df.empty:
+        return pd.DataFrame()
+
+    frame = df.copy()
+    for column in ("Open", "High", "Low", "Close", "Volume"):
+        if column in frame.columns:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+            frame[column] = frame[column].replace([np.inf, -np.inf], np.nan)
+
+    ohlc_columns = [column for column in ("Open", "High", "Low", "Close") if column in frame.columns]
+    if ohlc_columns:
+        frame[ohlc_columns] = frame[ohlc_columns].ffill().bfill()
+    if "Volume" in frame.columns:
+        frame["Volume"] = frame["Volume"].fillna(0.0)
+
+    usable = pd.Series(True, index=frame.index)
+    for column in ohlc_columns:
+        usable &= frame[column].notna()
+    frame = frame.loc[usable].sort_index()
+    return frame
+
+
 def _calculate_macd(
     series: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9
 ) -> tuple[pd.Series, pd.Series, pd.Series]:
@@ -336,9 +360,11 @@ def _fetch_stock_raw_data(
             # Clean columns
             if isinstance(df_daily.columns, pd.MultiIndex):
                 df_daily.columns = df_daily.columns.get_level_values(0)
+            df_daily = _sanitize_ohlcv(df_daily)
             if df_5m is not None and not df_5m.empty:
                 if isinstance(df_5m.columns, pd.MultiIndex):
                     df_5m.columns = df_5m.columns.get_level_values(0)
+                df_5m = _sanitize_ohlcv(df_5m)
             else:
                 # Synthesize 5m from daily if intraday was restricted
                 df_5m, _, _ = _generate_synthetic_stock_data(formatted)
@@ -348,11 +374,14 @@ def _fetch_stock_raw_data(
 
     # Fallback when network / DNS is unavailable
     df_5m, df_daily, info = _generate_synthetic_stock_data(formatted)
+    df_5m = _sanitize_ohlcv(df_5m)
+    df_daily = _sanitize_ohlcv(df_daily)
     return df_5m, df_daily, info, False
 
 
 def evaluate_intraday(df_5m: pd.DataFrame) -> dict[str, Any]:
     """Compute Intraday 0-100 score, signals, and ATR stop-loss/target levels."""
+    df_5m = _sanitize_ohlcv(df_5m)
     if df_5m.empty or len(df_5m) < 15:
         return {
             "score": 50.0,
@@ -459,6 +488,7 @@ def evaluate_intraday(df_5m: pd.DataFrame) -> dict[str, Any]:
 
 def evaluate_short_term(df_daily: pd.DataFrame) -> dict[str, Any]:
     """Compute Short-Term (Swing 1-12 Weeks) score, signals, and ATR stop-loss/target."""
+    df_daily = _sanitize_ohlcv(df_daily)
     if df_daily.empty or len(df_daily) < 30:
         return {
             "score": 50.0,
@@ -565,6 +595,7 @@ def evaluate_long_term(
     df_daily: pd.DataFrame, info: dict[str, Any], ticker: str
 ) -> dict[str, Any]:
     """Compute Long-Term (3-5+ Years) fundamental & secular trend score."""
+    df_daily = _sanitize_ohlcv(df_daily)
     current_price = float(df_daily["Close"].iloc[-1]) if not df_daily.empty else 100.0
 
     # Fallback to stock metadata if fields missing from info
