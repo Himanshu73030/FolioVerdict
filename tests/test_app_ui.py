@@ -125,6 +125,22 @@ def test_stocks_sub_view_switcher_and_top_nav_unchanged():
     assert list(nav_after.options) == EXPECTED_OPTION_LABELS
 
 
+def test_candlestick_frame_validation_rejects_partial_frames():
+    from app import has_valid_candlestick_columns
+
+    complete = pd.DataFrame({
+        "Open": [1.0],
+        "High": [2.0],
+        "Low": [0.5],
+        "Close": [1.5],
+        "Volume": [100.0],
+    })
+    partial = complete.drop(columns=["Close"])
+
+    assert has_valid_candlestick_columns(complete) is True
+    assert has_valid_candlestick_columns(partial) is False
+
+
 def test_opportunity_pattern_filter_uses_detected_categories():
     at = AppTest.from_file(APP_PATH, default_timeout=45)
     at.run()

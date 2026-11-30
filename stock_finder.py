@@ -380,8 +380,31 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
     if df is None or not isinstance(df, pd.DataFrame) or df.empty:
         return _neutral_chart_result("Insufficient Data", "Structural fallback")
 
+    frame = df.copy()
     normalized = {
-        str(column).strip().casefold(): column for column in df.columns
+        str(column).strip().casefold(): column for column in frame.columns
+    }
+    for column_name in ("Open", "High", "Low", "Close", "Adj Close", "Volume"):
+        column = normalized.get(column_name.casefold())
+        if column is not None:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce")
+            frame[column] = frame[column].replace([np.inf, -np.inf], np.nan)
+
+    close_column = normalized.get("close")
+    adj_close_column = normalized.get("adj close")
+    usable_close = close_column or adj_close_column
+    if usable_close is not None:
+        frame = frame.dropna(subset=[usable_close])
+    if frame.empty:
+        return _neutral_chart_result("Insufficient Data", "Structural fallback")
+
+    for column_name in ("Open", "High", "Low", "Close", "Adj Close"):
+        column = normalized.get(column_name.casefold())
+        if column is not None:
+            frame[column] = frame[column].ffill().bfill()
+
+    normalized = {
+        str(column).strip().casefold(): column for column in frame.columns
     }
 
     def series_for(name: str) -> np.ndarray:
@@ -399,11 +422,9 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
     if close.size == 0:
         close = series_for("Adj Close")
 
-    finite_close = close[np.isfinite(close)]
-    if finite_close.size == 0:
+    close = close[np.isfinite(close)]
+    if close.size == 0:
         return _neutral_chart_result("Insufficient Data", "Structural fallback")
-
-    close = np.nan_to_num(close, nan=float(np.nanmedian(finite_close)))
     if high.size != close.size:
         high = close.copy()
     if low.size != close.size:

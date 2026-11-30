@@ -52,6 +52,19 @@ PLOTLY_CONFIG = {
     "responsive": True,
 }
 
+
+def has_valid_candlestick_columns(frame: pd.DataFrame) -> bool:
+    """Return whether a frame can safely render the required OHLC candlestick columns."""
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return False
+    required = ("Open", "High", "Low", "Close")
+    if not all(column in frame.columns for column in required):
+        return False
+    numeric = frame[list(required)].apply(pd.to_numeric, errors="coerce")
+    numeric = numeric.replace([np.inf, -np.inf], np.nan)
+    return bool(numeric.notna().all(axis=None)) and len(numeric) > 0
+
+
 NAV_WORKSPACES = [
     ":material/leaderboard: Ratings",
     ":material/science: Simulate",
@@ -4784,7 +4797,7 @@ def _render_stock_opportunity_finder() -> None:
 
     data = load_batch_ohlcv([selected_ticker])
     frame = data.get(selected_ticker, pd.DataFrame())
-    if frame is None or frame.empty:
+    if not has_valid_candlestick_columns(frame):
         st.warning("Candlestick data is unavailable for the selected stock.")
         return
 
