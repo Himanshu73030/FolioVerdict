@@ -398,6 +398,16 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
     if frame.empty:
         return _neutral_chart_result("Insufficient Data", "Structural fallback")
 
+    complete_ohlc = [
+        normalized[column_name.casefold()]
+        for column_name in ("Open", "High", "Low", "Close")
+        if column_name.casefold() in normalized
+    ]
+    if len(complete_ohlc) == 4:
+        frame = frame.dropna(subset=complete_ohlc)
+    if frame.empty:
+        return _neutral_chart_result("Insufficient Data", "Structural fallback")
+
     for column_name in ("Open", "High", "Low", "Close", "Adj Close"):
         column = normalized.get(column_name.casefold())
         if column is not None:
@@ -411,7 +421,7 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
         column = normalized.get(name.casefold())
         if column is None:
             return np.array([], dtype=float)
-        values = pd.to_numeric(df[column], errors="coerce").to_numpy(dtype=float)
+        values = pd.to_numeric(frame[column], errors="coerce").to_numpy(dtype=float)
         values = np.where(np.isfinite(values), values, np.nan)
         return values
 

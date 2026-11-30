@@ -244,6 +244,23 @@ def test_detect_chart_patterns_drops_trailing_nan_ohlc():
     assert result["entry"] == pytest.approx(float(close.iloc[-2]), abs=0.5)
 
 
+def test_detect_chart_patterns_drops_trailing_partial_ohlc():
+    close = pd.Series(np.linspace(130.0, 100.0, 40), dtype=float)
+    frame = pd.DataFrame({
+        "Open": close * 0.99,
+        "High": close * 1.01,
+        "Low": close * 0.98,
+        "Close": close,
+        "Volume": np.full(40, 1000.0),
+    })
+    frame.loc[frame.index[-1], ["High", "Low", "Open"]] = np.nan
+
+    result = detect_chart_patterns(frame)
+
+    assert np.isfinite(result["entry"])
+    assert result["entry"] == pytest.approx(float(close.iloc[-2]), abs=0.5)
+
+
 def _opportunity_data(monkeypatch):
     tickers = ["TECH", "QUALITY"]
     daily = {
