@@ -271,8 +271,10 @@ def _opportunity_data(monkeypatch):
         is_tech = technical == 101.0
         return {
             "pattern_name": "Bull Flag" if is_tech else "Support Pullback",
+            "pattern_category": "Continuation" if is_tech else "Pullback",
             "confidence_score": 95.0 if is_tech else 20.0,
             "entry": 102.0,
+            "stop_loss": 98.25 if is_tech else 99.5,
             "target": 108.0 if is_tech else 103.0,
             "risk_reward_ratio": 2.0 if is_tech else 1.0,
             "overlay_geometry": {"support_line": {}, "resistance_line": {}},
@@ -367,10 +369,14 @@ def test_find_stock_opportunities_applies_sector_pattern_and_score_filters(monke
         "Match Score",
         "Fundamental Score",
         "Detected Pattern",
+        "Pattern Category",
         "Pattern Confidence (%)",
         "ROE (%)",
         "P/E",
         "Rev Growth (%)",
+        "Entry (₹)",
+        "Stop Loss (₹)",
+        "Target (₹)",
         "Entry / Target (₹)",
         "R:R",
         "conviction_verdict",
@@ -389,6 +395,38 @@ def test_find_stock_opportunities_applies_sector_pattern_and_score_filters(monke
     ).empty
 
 
+def test_find_stock_opportunities_filters_by_detected_pattern_category(monkeypatch):
+    universe = _opportunity_data(monkeypatch)
+
+    filtered = find_stock_opportunities(
+        "Medium-Term",
+        {"pattern": "Pullback"},
+        universe=universe,
+    )
+
+    assert list(filtered["Ticker"]) == ["QUALITY.NS"]
+    assert filtered.iloc[0]["Pattern Category"] == "Pullback"
+
+
+def test_find_stock_opportunities_preserves_pattern_trade_geometry(monkeypatch):
+    universe = _opportunity_data(monkeypatch)
+
+    frame = find_stock_opportunities("Medium-Term", universe=universe)
+
+    tech = frame.set_index("Ticker").loc["TECH.NS"]
+    quality = frame.set_index("Ticker").loc["QUALITY.NS"]
+    assert (tech["Entry (₹)"], tech["Stop Loss (₹)"], tech["Target (₹)"]) == (
+        102.0,
+        98.25,
+        108.0,
+    )
+    assert (quality["Entry (₹)"], quality["Stop Loss (₹)"], quality["Target (₹)"]) == (
+        102.0,
+        99.5,
+        103.0,
+    )
+
+
 def test_find_stock_opportunities_returns_empty_schema_when_data_unavailable(monkeypatch):
     monkeypatch.setattr(stock_finder, "load_batch_ohlcv", lambda _symbols: {})
     monkeypatch.setattr(stock_finder, "fetch_fundamentals_batch", lambda _symbols: {})
@@ -403,10 +441,14 @@ def test_find_stock_opportunities_returns_empty_schema_when_data_unavailable(mon
         "Match Score",
         "Fundamental Score",
         "Detected Pattern",
+        "Pattern Category",
         "Pattern Confidence (%)",
         "ROE (%)",
         "P/E",
         "Rev Growth (%)",
+        "Entry (₹)",
+        "Stop Loss (₹)",
+        "Target (₹)",
         "Entry / Target (₹)",
         "R:R",
         "conviction_verdict",

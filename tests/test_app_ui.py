@@ -1,6 +1,7 @@
 """UI and Integration tests for the 2-Tier Segmented Navigation in QuantStar."""
 
 from pathlib import Path
+import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
@@ -122,6 +123,108 @@ def test_stocks_sub_view_switcher_and_top_nav_unchanged():
 
     nav_after = at.segmented_control(key="active_workspace_nav")
     assert list(nav_after.options) == EXPECTED_OPTION_LABELS
+
+
+def test_opportunity_pattern_filter_uses_detected_categories():
+    at = AppTest.from_file(APP_PATH, default_timeout=45)
+    at.run()
+    at.segmented_control(key="active_workspace_nav").set_value(EXPECTED_RAW_WORKSPACES[3])
+    at.run()
+    at.segmented_control(key="stocks_sub_view_toggle").set_value("Opportunity Finder")
+    at.run()
+
+    pattern_filter = at.selectbox(key="opportunity_pattern_filter")
+    assert list(pattern_filter.options) == [
+        "All patterns",
+        "Reversal",
+        "Continuation",
+        "Trend",
+        "Pullback",
+        "Structural fallback",
+    ]
+
+
+def test_opportunity_scan_exception_is_displayed(monkeypatch):
+    import stock_finder
+
+    def fail_scan(*_args, **_kwargs):
+        raise RuntimeError("market data request failed")
+
+    monkeypatch.setattr(stock_finder, "find_stock_opportunities", fail_scan)
+    at = AppTest.from_file(APP_PATH, default_timeout=45)
+    at.run()
+    at.segmented_control(key="active_workspace_nav").set_value(EXPECTED_RAW_WORKSPACES[3])
+    at.run()
+    at.segmented_control(key="stocks_sub_view_toggle").set_value("Opportunity Finder")
+    at.run()
+    at.button(key="opportunity_scan_button").click()
+    at.run()
+
+    assert any("market data request failed" in error.value for error in at.error)
+    assert not any("No opportunities matched" in warning.value for warning in at.warning)
+
+
+def test_opportunity_cards_format_prices_and_chart_uses_exact_stop(monkeypatch):
+    import plotly.graph_objects as go
+    import stock_finder
+
+    opportunities = pd.DataFrame(
+        [
+            {
+                "Ticker": "TEST.NS",
+                "Sector": "Technology",
+                "CMP (₹)": 101.0,
+                "Match Score": 80.0,
+                "Fundamental Score": 70.0,
+                "Detected Pattern": "Bull Flag",
+                "Pattern Category": "Continuation",
+                "Pattern Confidence (%)": 90.0,
+                "ROE (%)": 20.0,
+                "P/E": 15.0,
+                "Rev Growth (%)": 10.0,
+                "Entry (₹)": 102.0,
+                "Stop Loss (₹)": 98.25,
+                "Target (₹)": 108.0,
+                "Entry / Target (₹)": "preformatted text must not be used",
+                "R:R": 2.0,
+                "conviction_verdict": "Strong Buy",
+                "overlay_geometry": {},
+                "fundamental_strengths": [],
+                "technical_rules": [],
+            }
+        ]
+    )
+    candles = pd.DataFrame(
+        {"Open": [100.0], "High": [103.0], "Low": [97.0], "Close": [101.0]},
+        index=pd.date_range("2026-01-01", periods=1),
+    )
+    monkeypatch.setattr(
+        stock_finder, "load_batch_ohlcv", lambda _tickers: {"TEST.NS": candles}
+    )
+    chart_levels = []
+    original_add_hline = go.Figure.add_hline
+
+    def capture_hline(figure, *args, **kwargs):
+        chart_levels.append(kwargs.get("y"))
+        return original_add_hline(figure, *args, **kwargs)
+
+    monkeypatch.setattr(go.Figure, "add_hline", capture_hline)
+
+    at = AppTest.from_file(APP_PATH, default_timeout=45)
+    at.run()
+    at.segmented_control(key="active_workspace_nav").set_value(EXPECTED_RAW_WORKSPACES[3])
+    at.run()
+    at.segmented_control(key="stocks_sub_view_toggle").set_value("Opportunity Finder")
+    at.run()
+    at.session_state["opportunity_results"] = opportunities
+    at.session_state["opportunity_scan_error"] = None
+    at.session_state["opportunity_selected_ticker"] = "TEST.NS"
+    at.run()
+
+    assert len(at.exception) == 0
+    assert any("Entry ₹102.00 · Target ₹108.00" in item.value for item in at.markdown)
+    assert 98.25 in chart_levels
+    assert 99.0 not in chart_levels
 
 
 def test_risk_profile_presets_and_sidebar_weights():

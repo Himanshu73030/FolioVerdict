@@ -147,6 +147,7 @@ def _initialize_session() -> None:
     st.session_state.setdefault("opportunity_investment_term", "Medium-Term")
     st.session_state.setdefault("opportunity_results", pd.DataFrame())
     st.session_state.setdefault("opportunity_scan_filters", {})
+    st.session_state.setdefault("opportunity_scan_error", None)
     st.session_state.setdefault("opportunity_selected_ticker", None)
     if "last_active_workspace" not in st.session_state:
         st.session_state["last_active_workspace"] = NAV_WORKSPACES[0]
@@ -4646,8 +4647,12 @@ def _render_stock_opportunity_finder() -> None:
         "Energy", "Basic Materials", "Utilities",
     ]
     pattern_options = [
-        "All patterns", "Support", "Reversal", "Continuation",
-        "Breakout", "Triangle", "Pullback", "Consolidation",
+        "All patterns",
+        "Reversal",
+        "Continuation",
+        "Trend",
+        "Pullback",
+        "Structural fallback",
     ]
 
     filter_col1, filter_col2 = st.columns([2, 1])
@@ -4691,6 +4696,7 @@ def _render_stock_opportunity_finder() -> None:
         with slot.skeleton():
             try:
                 results = find_stock_opportunities(term, scan_filters)
+                st.session_state["opportunity_scan_error"] = None
             except Exception as exc:
                 results = pd.DataFrame()
                 st.session_state["opportunity_scan_error"] = str(exc)
@@ -4698,13 +4704,18 @@ def _render_stock_opportunity_finder() -> None:
             st.session_state["opportunity_scan_filters"] = scan_filters
         if not results.empty:
             st.toast("Opportunity scan complete", icon=":material/check_circle:")
-        else:
+        elif not st.session_state["opportunity_scan_error"]:
             st.warning("No opportunities matched the selected filters.")
 
     results = st.session_state.get("opportunity_results")
     if not isinstance(results, pd.DataFrame):
         results = pd.DataFrame()
         st.session_state["opportunity_results"] = results
+
+    scan_error = st.session_state.get("opportunity_scan_error")
+    if scan_error:
+        st.error(f"Opportunity scan failed: {scan_error}")
+        return
 
     if results.empty:
         st.info("Choose filters and run an opportunity scan.")
@@ -4715,7 +4726,8 @@ def _render_stock_opportunity_finder() -> None:
     rank_icons = ("trophy", "medal", "medal")
     for rank, (_, row) in enumerate(results.head(3).iterrows(), start=1):
         with top_cards[rank - 1]:
-            entry_target = str(row["Entry / Target (₹)"])
+            entry = format_inr(float(row["Entry (₹)"]), compact=False)
+            target = format_inr(float(row["Target (₹)"]), compact=False)
             st.markdown(
                 f"""<div class="glass-card" style="min-height:150px">
                 <div style="display:flex;justify-content:space-between;align-items:center">
@@ -4725,7 +4737,7 @@ def _render_stock_opportunity_finder() -> None:
                 <div style="font-size:1.6rem;font-weight:800;color:#34D399;margin-top:10px">{row['Match Score']:.1f}</div>
                 <div style="color:#9CA3AF;font-size:0.78rem">Match score</div>
                 <div style="margin-top:10px;color:#D1D5DB;font-size:0.82rem">{html.escape(str(row['Detected Pattern']))}</div>
-                <div style="color:#9CA3AF;font-size:0.78rem;margin-top:4px">{html.escape(entry_target)}</div>
+                <div style="color:#9CA3AF;font-size:0.78rem;margin-top:4px">Entry {html.escape(entry)} · Target {html.escape(target)}</div>
                 </div>""",
                 unsafe_allow_html=True,
             )
@@ -4734,8 +4746,9 @@ def _render_stock_opportunity_finder() -> None:
     leaderboard = results[
         [
             "Ticker", "Sector", "CMP (₹)", "Match Score",
-            "Fundamental Score", "Detected Pattern", "Pattern Confidence (%)",
-            "ROE (%)", "P/E", "Rev Growth (%)", "Entry / Target (₹)",
+            "Fundamental Score", "Detected Pattern", "Pattern Category",
+            "Pattern Confidence (%)", "ROE (%)", "P/E", "Rev Growth (%)",
+            "Entry (₹)", "Stop Loss (₹)", "Target (₹)",
             "R:R", "conviction_verdict",
         ]
     ].copy()
@@ -4745,6 +4758,9 @@ def _render_stock_opportunity_finder() -> None:
         hide_index=True,
         column_config={
             "CMP (₹)": st.column_config.NumberColumn("CMP (₹)", format="₹%.2f"),
+            "Entry (₹)": st.column_config.NumberColumn("Entry (₹)", format="₹%.2f"),
+            "Stop Loss (₹)": st.column_config.NumberColumn("Stop Loss (₹)", format="₹%.2f"),
+            "Target (₹)": st.column_config.NumberColumn("Target (₹)", format="₹%.2f"),
             "Match Score": st.column_config.ProgressColumn("Match Score", min_value=0, max_value=100, format="%.1f"),
             "Fundamental Score": st.column_config.ProgressColumn("Fundamental Score", min_value=0, max_value=100, format="%.1f"),
             "Pattern Confidence (%)": st.column_config.ProgressColumn("Pattern Confidence (%)", min_value=0, max_value=100, format="%.1f"),
@@ -4807,12 +4823,9 @@ def _render_stock_opportunity_finder() -> None:
             support = float(support)
             fig.add_hline(y=support, line_dash="dot", line_color="#A78BFA", annotation_text=f"Support {format_inr(support, compact=False)}")
 
-    entry_target = str(selected["Entry / Target (₹)"])
-    parsed = entry_target.replace("₹", "").replace(",", "").split("/")
-    entry = float(parsed[0].strip()) if len(parsed) == 2 else float(selected["CMP (₹)"])
-    target = float(parsed[1].strip()) if len(parsed) == 2 else entry
-    rr = float(selected["R:R"]) if float(selected["R:R"]) > 0 else 1.0
-    stop = entry - ((target - entry) / rr)
+    entry = float(selected["Entry (₹)"])
+    stop = float(selected["Stop Loss (₹)"])
+    target = float(selected["Target (₹)"])
 
     fig.add_hline(y=entry, line_dash="dash", line_color="#F9FAFB", annotation_text=f"Entry {format_inr(entry, compact=False)}")
     fig.add_hline(y=stop, line_dash="dash", line_color="#F43F5E", annotation_text=f"Stop {format_inr(stop, compact=False)}")

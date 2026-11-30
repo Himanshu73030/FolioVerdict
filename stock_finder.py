@@ -74,10 +74,14 @@ _OPPORTUNITY_COLUMNS = [
     "Match Score",
     "Fundamental Score",
     "Detected Pattern",
+    "Pattern Category",
     "Pattern Confidence (%)",
     "ROE (%)",
     "P/E",
     "Rev Growth (%)",
+    "Entry (₹)",
+    "Stop Loss (₹)",
+    "Target (₹)",
     "Entry / Target (₹)",
     "R:R",
     "conviction_verdict",
@@ -962,10 +966,13 @@ def find_stock_opportunities(
 
         sector = str(info.get("sector") or "Unknown")
         detected_pattern = str(pattern.get("pattern_name") or "Insufficient Data")
+        pattern_category = str(pattern.get("pattern_category") or "Other")
         if accepted_sectors and sector.strip().casefold() not in accepted_sectors:
             continue
         if accepted_patterns and not any(
-            requested in detected_pattern.casefold() for requested in accepted_patterns
+            requested == pattern_category.casefold()
+            or requested in detected_pattern.casefold()
+            for requested in accepted_patterns
         ):
             continue
         if match_score < minimum_score:
@@ -979,6 +986,7 @@ def find_stock_opportunities(
             if _opportunity_score_value(score, 50.0) >= 65.0
         ]
         entry = _opportunity_score_value(pattern.get("entry"), current_price)
+        stop_loss = _opportunity_score_value(pattern.get("stop_loss"), entry)
         target = _opportunity_score_value(pattern.get("target"), current_price)
         verdict = (
             "Strong Buy"
@@ -997,12 +1005,16 @@ def find_stock_opportunities(
                 "Match Score": match_score,
                 "Fundamental Score": fundamental_score,
                 "Detected Pattern": detected_pattern,
+                "Pattern Category": pattern_category,
                 "Pattern Confidence (%)": round(confidence, 2),
                 "ROE (%)": round(roe * 100.0, 2) if roe is not None else np.nan,
                 "P/E": round(pe, 2) if pe is not None else np.nan,
                 "Rev Growth (%)": (
                     round(growth * 100.0, 2) if growth is not None else np.nan
                 ),
+                "Entry (₹)": entry,
+                "Stop Loss (₹)": stop_loss,
+                "Target (₹)": target,
                 "Entry / Target (₹)": f"₹{entry:,.2f} / ₹{target:,.2f}",
                 "R:R": round(risk_reward, 2),
                 "conviction_verdict": verdict,

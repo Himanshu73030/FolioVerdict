@@ -17,3 +17,12 @@ Completed.
 ## Validation
 - Targeted Stocks UI tests: 2 passed.
 - Requested focused suites: 35 passed.
+
+## Fix Round 1 evidence
+- Top-three opportunity cards now format numeric entry and target values with `format_inr`; the leaderboard also exposes the numeric trade levels.
+- Opportunity rows now retain the detector's entry, exact stop-loss, target, and pattern category. The chart uses those exact level fields instead of deriving the stop from the R:R value.
+- Pattern filter choices now correspond to the detector's pattern categories, and category selection is matched against the stored category (legacy pattern-name matching remains supported).
+- Finder exceptions are retained in session state and shown with `st.error`; failed scans no longer show the generic no-results warning.
+- Added regression coverage for numeric trade geometry, formatted card prices, the chart's exact stop, category filtering/options, and visible scan errors. The geometry/category/error regressions were observed failing before implementation; all focused regressions pass after the fix.
+- Required command: `/Users/himanshu-bhalala/coding/QuantStar/.venv/bin/python -m pytest tests/test_app_ui.py tests/test_stock_finder.py -v` — **40 passed**.
+- The UI suite emitted existing pandas inplace-deprecation warnings from yfinance; no test failures.
