@@ -182,6 +182,35 @@ def fetch_stock_fundamentals(symbol: str) -> dict[str, Any]:
     return _fetch_stock_fundamentals_cached(formatted)
 
 
+def fetch_fundamentals_batch(
+    symbols: list[str],
+) -> dict[str, dict[str, Any]]:
+    """Fetch cached fundamentals concurrently, preserving normalized symbol order."""
+    formatted_symbols = list(
+        dict.fromkeys(filter(None, map(format_stock_ticker, symbols)))
+    )
+    if not formatted_symbols:
+        return {}
+
+    results: dict[str, dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        futures = {
+            executor.submit(fetch_stock_fundamentals, symbol): symbol
+            for symbol in formatted_symbols
+        }
+        for future in as_completed(futures):
+            symbol = futures[future]
+            try:
+                fundamentals = future.result()
+            except Exception:
+                fundamentals = {}
+            results[symbol] = (
+                fundamentals if isinstance(fundamentals, dict) else {}
+            )
+
+    return {symbol: results[symbol] for symbol in formatted_symbols}
+
+
 def _finite_number(info: dict[str, Any], key: str) -> float | None:
     value = info.get(key)
     if isinstance(value, bool):

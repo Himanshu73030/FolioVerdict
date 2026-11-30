@@ -3,6 +3,7 @@ import pandas as pd
 import stock_finder
 from stock_finder import (
     NSE_UNIVERSE,
+    fetch_fundamentals_batch,
     fetch_stock_fundamentals,
     format_stock_ticker,
     load_batch_ohlcv,
@@ -87,3 +88,19 @@ def test_fetch_stock_fundamentals_returns_empty_mapping_when_yfinance_fails(monk
     monkeypatch.setattr(stock_finder.yf, "Ticker", raise_error)
 
     assert fetch_stock_fundamentals("NO_DATA_STOCK") == {}
+
+
+def test_fetch_fundamentals_batch_returns_one_entry_per_normalized_symbol(monkeypatch):
+    symbols = [f" stock{i} " for i in range(12)]
+    monkeypatch.setattr(
+        stock_finder,
+        "fetch_stock_fundamentals",
+        lambda symbol: {"ticker": symbol},
+    )
+
+    result = fetch_fundamentals_batch(symbols)
+
+    normalized_symbols = [f"STOCK{i}.NS" for i in range(12)]
+    assert list(result) == normalized_symbols
+    assert len(result) == len(normalized_symbols)
+    assert all(result[symbol] == {"ticker": symbol} for symbol in normalized_symbols)

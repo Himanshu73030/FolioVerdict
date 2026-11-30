@@ -48,8 +48,21 @@ the requested values. Debt-exemption behavior is covered by a direct comparison
 test. The full-suite failures and yfinance/Pandas deprecation warnings remain
 outside this task.
 
-The requested report destination under `/tmp` was not used because the
-environment's no-temporary-directory constraint prohibits writing there. This
-copy is kept at
-`.superpowers/sdd/2026-12-01-stock-opportunity-finder/task-1-report.md` in the
-repository instead.
+This report is maintained at
+`.superpowers/sdd/2026-12-01-stock-opportunity-finder/task-1-report.md`.
+
+## Review-gap fix evidence
+
+- Added `fetch_fundamentals_batch(symbols: list[str]) -> dict[str, dict[str, Any]]`
+  using `ThreadPoolExecutor(max_workers=6)` and the existing cached
+  `fetch_stock_fundamentals` function.
+- The batch normalizes and de-duplicates symbols while preserving their
+  requested order, returns `{}` for empty input, and substitutes `{}` for
+  individual fetch failures or non-mapping results.
+- Added a focused 12-symbol regression test asserting one mapping per
+  normalized symbol and preserving normalized input order.
+- TDD red: the required test run initially failed to collect because
+  `fetch_fundamentals_batch` was not yet exported by `stock_finder`.
+- Verification:
+  `/Users/himanshu-bhalala/coding/QuantStar/.venv/bin/python -m pytest tests/test_stock_finder.py -v`
+  — **10 passed**.
