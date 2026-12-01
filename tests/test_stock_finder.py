@@ -396,8 +396,11 @@ def test_find_stock_opportunities_applies_sector_pattern_and_score_filters(monke
     )
 
     assert list(filtered["Ticker"]) == ["QUALITY.NS"]
-    assert set(filtered.columns) == {
+    assert set(filtered.columns) == set(stock_finder._OPPORTUNITY_COLUMNS)
+    assert {
         "Ticker",
+        "Cap Tier",
+        "Mkt Cap (₹ Cr)",
         "Sector",
         "CMP (₹)",
         "Match Score",
@@ -407,17 +410,27 @@ def test_find_stock_opportunities_applies_sector_pattern_and_score_filters(monke
         "Pattern Confidence (%)",
         "ROE (%)",
         "P/E",
+        "Debt/Equity",
         "Rev Growth (%)",
         "Entry (₹)",
         "Stop Loss (₹)",
         "Target (₹)",
         "Entry / Target (₹)",
         "R:R",
+        "Downside Risk Score",
+        "Downside Risk Tier",
+        "Downside Risk",
+        "1Y Max DD (%)",
+        "95% Mo. CVaR (%)",
+        "Downside Beta",
+        "SL Risk (%)",
+        "Daily Liq (₹ Cr)",
+        "Max Alloc (%)",
         "conviction_verdict",
         "overlay_geometry",
         "fundamental_strengths",
         "technical_rules",
-    }
+    } <= set(filtered.columns)
     assert find_stock_opportunities(
         "Medium-Term",
         {
@@ -468,28 +481,9 @@ def test_find_stock_opportunities_returns_empty_schema_when_data_unavailable(mon
     frame = find_stock_opportunities("Medium-Term", universe=["MISSING"])
 
     assert frame.empty
-    assert list(frame.columns) == [
-        "Ticker",
-        "Sector",
-        "CMP (₹)",
-        "Match Score",
-        "Fundamental Score",
-        "Detected Pattern",
-        "Pattern Category",
-        "Pattern Confidence (%)",
-        "ROE (%)",
-        "P/E",
-        "Rev Growth (%)",
-        "Entry (₹)",
-        "Stop Loss (₹)",
-        "Target (₹)",
-        "Entry / Target (₹)",
-        "R:R",
-        "conviction_verdict",
-        "overlay_geometry",
-        "fundamental_strengths",
-        "technical_rules",
-    ]
+    assert list(frame.columns) == stock_finder._OPPORTUNITY_COLUMNS
+    assert "Downside Risk Score" in frame.columns
+    assert "Cap Tier" in frame.columns
 
 
 def test_find_stock_opportunities_uses_fundamental_price_fallback(monkeypatch):
@@ -556,3 +550,315 @@ def test_find_stock_opportunities_uses_neutral_intraday_fallback(monkeypatch):
 def test_find_stock_opportunities_term_validation():
     with pytest.raises(ValueError):
         find_stock_opportunities("Unknown-Term")
+
+
+def test_get_all_cap_universe_curated_has_30_per_tier_and_datapattns():
+    from stock_finder import get_all_cap_universe
+
+    universe_df = get_all_cap_universe(mode="curated")
+
+    assert list(universe_df["cap_bucket"].value_counts().reindex(["Large Cap", "Mid Cap", "Small Cap"]).values) == [30, 30, 30]
+    assert len(universe_df["ticker"].unique()) == 90
+    assert "DATAPATTNS.NS" in set(universe_df["ticker"])
+    assert "DATA-PATTERNS.NS" not in set(universe_df["ticker"])
+
+
+def test_get_all_cap_universe_extended_parses_official_csv_and_falls_back(monkeypatch):
+    from stock_finder import _fetch_official_constituents_cached, get_all_cap_universe
+
+    _fetch_official_constituents_cached.clear()
+
+    class FakeResp:
+        def __init__(self, text: str):
+            self.text = text
+            self.status_code = 200
+
+        def raise_for_status(self):
+            return None
+
+    def fake_get(url, headers=None, timeout=None):
+        assert timeout == 5
+        assert headers and "User-Agent" in headers
+        if "ind_nifty100list" in url:
+            return FakeResp("Company Name,Industry,Symbol,Series,ISIN Code\nReliance,Oil Gas,RELIANCE,EQ,INE002A01018\n")
+        if "ind_niftymidcap150list" in url:
+            return FakeResp("Company Name,Industry,Symbol,Series,ISIN Code\nReliance,Oil Gas,RELIANCE,EQ,INE002A01018\nPersistent,IT,PERSISTENT,EQ,INE262H01013\n")
+        return FakeResp("Company Name,Industry,Symbol,Series,ISIN Code\nCAMS,Financial Services,CAMS,EQ,INE596I01012\n")
+
+    monkeypatch.setattr(stock_finder.requests, "get", fake_get)
+    ext = get_all_cap_universe(mode="Extended Nifty 500 (Deep Scan)")
+    assert set(ext["ticker"]) == {"RELIANCE.NS", "PERSISTENT.NS", "CAMS.NS"}
+    # Overlap keeps highest cap tier
+    assert ext.set_index("ticker").loc["RELIANCE.NS", "cap_bucket"] == "Large Cap"
+
+    _fetch_official_constituents_cached.clear()
+
+    def failing_get(*_args, **_kwargs):
+        raise TimeoutError("blocked")
+
+    monkeypatch.setattr(stock_finder.requests, "get", failing_get)
+    fallback = get_all_cap_universe(mode="Extended Nifty 500 (Deep Scan)")
+    assert len(fallback) == 90
+
+
+def test_classify_amfi_cap_tier_thresholds_and_fallback():
+    from stock_finder import classify_amfi_cap_tier
+
+    tier, cap_cr = classify_amfi_cap_tier(106_300 * 1e7, fallback_tier="Mid Cap")
+    assert tier == "Large Cap"
+    assert cap_cr == pytest.approx(106_300.0)
+
+    tier_mid, cap_mid = classify_amfi_cap_tier(33_500 * 1e7, fallback_tier="Small Cap")
+    assert tier_mid == "Mid Cap"
+    assert cap_mid == pytest.approx(33_500.0)
+
+    tier_small, cap_small = classify_amfi_cap_tier(33_499 * 1e7, fallback_tier="Mid Cap")
+    assert tier_small == "Small Cap"
+    assert cap_small == pytest.approx(33_499.0)
+
+    tier_fb, cap_fb = classify_amfi_cap_tier(None, fallback_tier="Mid Cap")
+    assert tier_fb == "Mid Cap"
+    assert np.isnan(cap_fb)
+
+
+def test_compute_downside_risk_metrics_and_bounds():
+    from stock_finder import compute_downside_risk
+
+    dates = pd.date_range("2025-01-01", periods=120, freq="B")
+    rng = np.random.default_rng(42)
+    nifty_ret = rng.normal(0.0005, 0.01, len(dates))
+    nifty_close = 24000.0 * np.cumprod(1.0 + nifty_ret)
+    nifty_df = pd.DataFrame({"Close": nifty_close}, index=dates)
+
+    # Low-beta defensive stock with good liquidity
+    defensive_ret = 0.5 * nifty_ret + rng.normal(0.0003, 0.003, len(dates))
+    def_close = 1000.0 * np.cumprod(1.0 + defensive_ret)
+    def_df = pd.DataFrame(
+        {
+            "Open": def_close * 0.995,
+            "High": def_close * 1.008,
+            "Low": def_close * 0.992,
+            "Close": def_close,
+            "Volume": np.full(len(dates), 500_000.0),  # ~50 Cr/day
+        },
+        index=dates,
+    )
+
+    # High-beta volatile small cap with poor liquidity and deeper drawdown
+    agg_ret = 1.8 * nifty_ret + rng.normal(-0.002, 0.006, len(dates))
+    agg_close = 500.0 * np.cumprod(1.0 + agg_ret)
+    agg_df = pd.DataFrame(
+        {
+            "Open": agg_close * 0.99,
+            "High": agg_close * 1.03,
+            "Low": agg_close * 0.97,
+            "Close": agg_close,
+            "Volume": np.full(len(dates), 40_000.0),  # ~2 Cr/day (< 3 Cr penalty)
+        },
+        index=dates,
+    )
+
+    def_risk = compute_downside_risk(
+        def_df,
+        nifty_df,
+        entry_price=float(def_close[-1]),
+        stop_loss=float(def_close[-1] * 0.94),
+        cap_tier="Large Cap",
+    )
+    agg_risk = compute_downside_risk(
+        agg_df,
+        nifty_df,
+        entry_price=float(agg_close[-1]),
+        stop_loss=float(agg_close[-1] * 0.82),
+        cap_tier="Small Cap",
+    )
+
+    assert def_risk["downside_beta"] < agg_risk["downside_beta"]
+    assert def_risk["downside_risk_score"] < agg_risk["downside_risk_score"]
+    assert def_risk["cvar_95_monthly_pct"] >= def_risk["var_95_monthly_pct"] >= 0.0
+    assert def_risk["liquidity_caution"] is False
+    assert agg_risk["liquidity_caution"] is True
+    assert def_risk["max_position_pct"] <= 10.0
+    assert agg_risk["max_position_pct"] <= 4.0
+    if agg_risk["risk_tier"] == "Extreme Risk":
+        assert agg_risk["max_position_pct"] <= 2.0
+
+
+def test_compute_downside_risk_zero_division_and_monotonic_safety():
+    from stock_finder import compute_downside_risk
+
+    dates = pd.date_range("2025-01-01", periods=60, freq="B")
+    close = np.linspace(100.0, 160.0, len(dates))
+    up_df = pd.DataFrame(
+        {
+            "Open": close,
+            "High": close + 1.0,
+            "Low": close - 1.0,
+            "Close": close,
+            "Volume": np.zeros(len(dates)),
+        },
+        index=dates,
+    )
+    res = compute_downside_risk(up_df, None, cap_tier="Large Cap")
+    numeric_keys = [
+        "max_drawdown_pct",
+        "downside_vol_pct",
+        "sortino_ratio",
+        "var_95_monthly_pct",
+        "cvar_95_monthly_pct",
+        "downside_beta",
+        "stop_loss_risk_pct",
+        "avg_daily_turnover_cr",
+        "downside_risk_score",
+        "max_position_pct",
+    ]
+    assert all(np.isfinite(res[k]) for k in numeric_keys)
+    assert res["max_drawdown_pct"] == pytest.approx(0.0)
+    assert res["var_95_monthly_pct"] == pytest.approx(0.0)
+    assert res["cvar_95_monthly_pct"] == pytest.approx(0.0)
+
+    empty_res = compute_downside_risk(pd.DataFrame(), pd.DataFrame(), cap_tier="Small Cap")
+    assert all(np.isfinite(empty_res[k]) for k in numeric_keys)
+    assert empty_res["max_position_pct"] <= 4.0
+
+
+def test_load_stage1_ohlcv_uses_25_ticker_batches_and_benchmark(monkeypatch):
+    from stock_finder import _download_stage1_batch_cached, load_stage1_ohlcv
+
+    _download_stage1_batch_cached.clear()
+    batch_sizes = []
+
+    def fake_download(**kwargs):
+        tickers = kwargs["tickers"]
+        batch_sizes.append(len(tickers))
+        assert kwargs.get("auto_adjust") is True
+        assert kwargs.get("threads") is True
+        return pd.DataFrame()
+
+    monkeypatch.setattr(stock_finder.yf, "download", fake_download)
+    symbols = [f"TEST{i}.NS" for i in range(26)]
+    data, benchmark = load_stage1_ohlcv(symbols)
+
+    assert len(data) == 26
+    assert isinstance(benchmark, pd.DataFrame)
+    assert all(size <= 25 for size in batch_sizes)
+    assert any(size == 25 for size in batch_sizes)
+
+
+def test_extended_mode_shortlists_top_20_per_cap_tier_before_stage2(monkeypatch):
+    from stock_finder import find_stock_opportunities
+
+    # Build 25 synthetic candidates per tier = 75 stocks total (> 60 max Stage 2 cap)
+    universe_rows = []
+    daily = {}
+    dates = pd.date_range("2025-06-01", periods=60, freq="B")
+    for tier in ("Large Cap", "Mid Cap", "Small Cap"):
+        prefix = tier.split()[0].upper()
+        for idx in range(25):
+            sym = f"{prefix}{idx}.NS"
+            universe_rows.append({"ticker": sym, "industry": "Technology", "cap_bucket": tier, "source": "nifty"})
+            close = np.linspace(100.0, 110.0 + idx, len(dates))
+            daily[sym] = pd.DataFrame(
+                {
+                    "Open": close * 0.99,
+                    "High": close * 1.01,
+                    "Low": close * 0.98,
+                    "Close": close,
+                    "Volume": np.full(len(dates), 2_000_000.0),
+                },
+                index=dates,
+            )
+
+    monkeypatch.setattr(stock_finder, "get_all_cap_universe", lambda mode="curated": pd.DataFrame(universe_rows))
+    monkeypatch.setattr(stock_finder, "load_stage1_ohlcv", lambda symbols: (daily, pd.DataFrame()))
+    fetched_batches = []
+
+    def fake_fetch_fund_batch(symbols):
+        fetched_batches.append(list(symbols))
+        return {
+            sym: {"sector": "Technology", "marketCap": 120_000 * 1e7, "returnOnEquity": 0.22, "trailingPE": 22.0}
+            for sym in symbols
+        }
+
+    monkeypatch.setattr(stock_finder, "fetch_fundamentals_batch", fake_fetch_fund_batch)
+
+    result = find_stock_opportunities("Medium-Term", scan_scope="Extended Nifty 500 (Deep Scan)")
+    assert fetched_batches
+    assert len(fetched_batches[0]) <= 60
+    assert not result.empty
+
+
+def test_conservative_vs_aggressive_risk_profile_adjusts_opportunity_score(monkeypatch):
+    dates = pd.date_range("2025-06-01", periods=80, freq="B")
+    steady_close = np.linspace(100.0, 120.0, len(dates))
+    # Drawdown-heavy volatile stock
+    volatile_close = np.concatenate([np.full(20, 150.0), np.linspace(150.0, 80.0, 30), np.linspace(80.0, 105.0, 30)])
+
+    daily = {
+        "STEADY.NS": pd.DataFrame(
+            {"Open": steady_close, "High": steady_close * 1.01, "Low": steady_close * 0.99, "Close": steady_close, "Volume": np.full(len(dates), 1_000_000.0)},
+            index=dates,
+        ),
+        "RISKY.NS": pd.DataFrame(
+            {"Open": volatile_close, "High": volatile_close * 1.03, "Low": volatile_close * 0.97, "Close": volatile_close, "Volume": np.full(len(dates), 100_000.0)},
+            index=dates,
+        ),
+    }
+    fundamentals = {
+        sym: {"sector": "Technology", "marketCap": 150_000 * 1e7, "returnOnEquity": 0.20, "trailingPE": 25.0}
+        for sym in daily
+    }
+    monkeypatch.setattr(stock_finder, "load_batch_ohlcv", lambda _symbols: daily)
+    monkeypatch.setattr(stock_finder, "fetch_fundamentals_batch", lambda _symbols: fundamentals)
+
+    cons = find_stock_opportunities("Medium-Term", universe=list(daily), risk_profile="Conservative").set_index("Ticker")
+    aggr = find_stock_opportunities("Medium-Term", universe=list(daily), risk_profile="Aggressive").set_index("Ticker")
+
+    # Risky stock gets penalized more under Conservative than under Aggressive
+    assert cons.loc["RISKY.NS", "Match Score"] < aggr.loc["RISKY.NS", "Match Score"]
+    assert cons.loc["STEADY.NS", "Match Score"] > cons.loc["RISKY.NS", "Match Score"]
+
+
+def test_find_stock_opportunities_cap_and_risk_guardrail_filters(monkeypatch):
+    dates = pd.date_range("2025-06-01", periods=80, freq="B")
+    steady = np.linspace(100.0, 120.0, len(dates))
+    crashy = np.concatenate([np.full(20, 200.0), np.linspace(200.0, 100.0, 30), np.linspace(100.0, 115.0, 30)])
+
+    daily = {
+        "BANKLARGE.NS": pd.DataFrame(
+            {"Open": steady, "High": steady * 1.01, "Low": steady * 0.99, "Close": steady, "Volume": np.full(len(dates), 2_000_000.0)},
+            index=dates,
+        ),
+        "TECHMID.NS": pd.DataFrame(
+            {"Open": steady, "High": steady * 1.01, "Low": steady * 0.99, "Close": steady, "Volume": np.full(len(dates), 2_000_000.0)},
+            index=dates,
+        ),
+        "RISKYSMALL.NS": pd.DataFrame(
+            {"Open": crashy, "High": crashy * 1.02, "Low": crashy * 0.98, "Close": crashy, "Volume": np.full(len(dates), 10_000.0)},
+            index=dates,
+        ),
+    }
+    fundamentals = {
+        "BANKLARGE.NS": {"sector": "Financial Services", "marketCap": 150_000 * 1e7, "returnOnEquity": 0.18, "trailingPE": 18.0, "debtToEquity": 450.0},
+        "TECHMID.NS": {"sector": "Technology", "marketCap": 50_000 * 1e7, "returnOnEquity": 0.25, "trailingPE": 30.0, "debtToEquity": 15.0},
+        "RISKYSMALL.NS": {"sector": "Industrials", "marketCap": 8_000 * 1e7, "returnOnEquity": 0.12, "trailingPE": 40.0, "debtToEquity": 80.0},
+    }
+    monkeypatch.setattr(stock_finder, "load_batch_ohlcv", lambda _symbols: daily)
+    monkeypatch.setattr(stock_finder, "fetch_fundamentals_batch", lambda _symbols: fundamentals)
+
+    # Financial bank is auto-exempt from max_de=50, while Mid Cap filter selects TECHMID.NS
+    mid_only = find_stock_opportunities("Medium-Term", {"cap_tier": "Mid Cap", "max_de": 50.0}, universe=list(daily))
+    assert list(mid_only["Ticker"]) == ["TECHMID.NS"]
+
+    bank_exempt = find_stock_opportunities("Medium-Term", {"cap_tier": "Large Cap", "max_de": 50.0}, universe=list(daily))
+    assert list(bank_exempt["Ticker"]) == ["BANKLARGE.NS"]
+
+    guarded = find_stock_opportunities(
+        "Medium-Term",
+        {"max_downside_risk": 60.0, "max_drawdown": 35.0, "min_liquidity_cr": 5.0},
+        universe=list(daily),
+    )
+    assert "RISKYSMALL.NS" not in set(guarded["Ticker"])
+    assert {"BANKLARGE.NS", "TECHMID.NS"} <= set(guarded["Ticker"])
+
+

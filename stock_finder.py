@@ -1,74 +1,164 @@
-"""Reusable market-data and fundamental-scoring foundations for NSE stocks."""
+"""All-cap NSE market-data, downside-risk, and opportunity-ranking engine."""
 
 from __future__ import annotations
 
+import io
 import math
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any
 
 import numpy as np
 import pandas as pd
+import requests
 import scipy.signal
 import streamlit as st
 import yfinance as yf
 
-NSE_UNIVERSE: list[str] = [
+CURATED_LARGE_CAP: list[str] = [
     "RELIANCE.NS",
-    "TCS.NS",
     "HDFCBANK.NS",
-    "ICICIBANK.NS",
-    "INFY.NS",
-    "ITC.NS",
     "BHARTIARTL.NS",
+    "TCS.NS",
+    "ICICIBANK.NS",
     "SBIN.NS",
-    "LT.NS",
-    "HINDUNILVR.NS",
+    "INFY.NS",
     "BAJFINANCE.NS",
+    "LT.NS",
+    "SUNPHARMA.NS",
+    "ITC.NS",
+    "M&M.NS",
+    "MARUTI.NS",
+    "TITAN.NS",
+    "NTPC.NS",
+    "ULTRACEMCO.NS",
+    "HAL.NS",
+    "BEL.NS",
+    "AXISBANK.NS",
     "KOTAKBANK.NS",
     "HCLTECH.NS",
-    "MARUTI.NS",
-    "SUNPHARMA.NS",
-    "TATAMOTORS.NS",
-    "TITAN.NS",
-    "ULTRACEMCO.NS",
-    "AXISBANK.NS",
-    "NTPC.NS",
-    "ONGC.NS",
-    "ADANIENT.NS",
-    "POWERGRID.NS",
-    "WIPRO.NS",
-    "ASIANPAINT.NS",
-    "TATASTEEL.NS",
-    "JSWSTEEL.NS",
-    "COALINDIA.NS",
-    "INDUSINDBK.NS",
-    "TECHM.NS",
-    "BAJAJFINSV.NS",
-    "NESTLEIND.NS",
-    "EICHERMOT.NS",
-    "DIVISLAB.NS",
-    "DRREDDY.NS",
-    "CIPLA.NS",
-    "APOLLOHOSP.NS",
-    "GRASIM.NS",
-    "BPCL.NS",
-    "HEROMOTOCO.NS",
-    "TATACONSUM.NS",
-    "UPL.NS",
-    "HINDALCO.NS",
-    "SBILIFE.NS",
-    "HDFCLIFE.NS",
-    "M&M.NS",
-    "ADANIPORTS.NS",
-    "DLF.NS",
-    "LTIM.NS",
     "TRENT.NS",
+    "POWERGRID.NS",
+    "DMART.NS",
+    "CIPLA.NS",
+    "BHEL.NS",
+    "BSE.NS",
+    "JINDALSTEL.NS",
+    "PIDILITIND.NS",
+    "BAJAJ-AUTO.NS",
 ]
+
+CURATED_MID_CAP: list[str] = [
+    "PERSISTENT.NS",
+    "COFORGE.NS",
+    "CUMMINSIND.NS",
+    "DIXON.NS",
+    "POLYCAB.NS",
+    "FEDERALBNK.NS",
+    "INDHOTEL.NS",
+    "MAXHEALTH.NS",
+    "LUPIN.NS",
+    "AUROPHARMA.NS",
+    "OBEROIRLTY.NS",
+    "PRESTIGE.NS",
+    "ASHOKLEY.NS",
+    "SUPREMEIND.NS",
+    "ASTRAL.NS",
+    "BALKRISIND.NS",
+    "JKCEMENT.NS",
+    "THERMAX.NS",
+    "CONCOR.NS",
+    "IREDA.NS",
+    "HUDCO.NS",
+    "SONACOMS.NS",
+    "MUTHOOTFIN.NS",
+    "KPITTECH.NS",
+    "TATAELXSI.NS",
+    "ESCORTS.NS",
+    "VOLTAS.NS",
+    "FORTIS.NS",
+    "MPHASIS.NS",
+    "SUNDARMFIN.NS",
+]
+
+CURATED_SMALL_CAP: list[str] = [
+    "CRAFTSMAN.NS",
+    "CYIENT.NS",
+    "RATNAMANI.NS",
+    "GRSE.NS",
+    "JBCHEPHARM.NS",
+    "KPRMILL.NS",
+    "KAYNES.NS",
+    "DATAPATTNS.NS",
+    "TEJASNET.NS",
+    "CAMS.NS",
+    "CDSL.NS",
+    "MCX.NS",
+    "ANGELONE.NS",
+    "IEX.NS",
+    "KFINTECH.NS",
+    "NBCC.NS",
+    "HFCL.NS",
+    "KARURVYSYA.NS",
+    "CUB.NS",
+    "MANAPPURAM.NS",
+    "NATCOPHARM.NS",
+    "GRANULES.NS",
+    "LAURUSLABS.NS",
+    "RADICO.NS",
+    "AMBER.NS",
+    "BLUEDART.NS",
+    "CHALET.NS",
+    "BIKAJI.NS",
+    "CENTURYPLY.NS",
+    "DEEPAKNTR.NS",
+]
+
+NSE_UNIVERSE: list[str] = [
+    *CURATED_LARGE_CAP,
+    *CURATED_MID_CAP,
+    *CURATED_SMALL_CAP,
+]
+
+CURATED_ALL_CAP_UNIVERSE: dict[str, dict[str, str]] = {
+    **{ticker: {"cap_bucket": "Large Cap", "industry": "Unknown"} for ticker in CURATED_LARGE_CAP},
+    **{ticker: {"cap_bucket": "Mid Cap", "industry": "Unknown"} for ticker in CURATED_MID_CAP},
+    **{ticker: {"cap_bucket": "Small Cap", "industry": "Unknown"} for ticker in CURATED_SMALL_CAP},
+}
+
+_NIFTY_CONSTITUENT_URLS: tuple[tuple[str, str], ...] = (
+    ("Large Cap", "https://www.niftyindices.com/IndexConstituent/ind_nifty100list.csv"),
+    ("Mid Cap", "https://www.niftyindices.com/IndexConstituent/ind_niftymidcap150list.csv"),
+    ("Small Cap", "https://www.niftyindices.com/IndexConstituent/ind_niftysmallcap250list.csv"),
+)
+
+_NIFTY_REQUEST_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/csv,application/xhtml+xml,*/*;q=0.8",
+}
+
+_CAP_TIER_PRIORITY = {"Large Cap": 0, "Mid Cap": 1, "Small Cap": 2}
+_CAP_POSITION_LIMITS = {"Large Cap": 10.0, "Mid Cap": 6.0, "Small Cap": 4.0}
+_RISK_PROFILE_SAFETY_WEIGHTS = {
+    "conservative": 0.25,
+    "balanced": 0.20,
+    "custom": 0.20,
+    "aggressive": 0.15,
+}
+_AMFI_LARGE_CAP_CR = 106_300.0
+_AMFI_MID_CAP_CR = 33_500.0
 
 _OHLCV_COLUMNS = ["Open", "High", "Low", "Close", "Adj Close", "Volume"]
 _BATCH_SIZE = 20
+_STAGE1_BATCH_SIZE = 25
+_BENCHMARK_SYMBOL = "^NSEI"
+
 _OPPORTUNITY_COLUMNS = [
     "Ticker",
+    "Cap Tier",
+    "Mkt Cap (₹ Cr)",
     "Sector",
     "CMP (₹)",
     "Match Score",
@@ -78,17 +168,34 @@ _OPPORTUNITY_COLUMNS = [
     "Pattern Confidence (%)",
     "ROE (%)",
     "P/E",
+    "Debt/Equity",
     "Rev Growth (%)",
     "Entry (₹)",
     "Stop Loss (₹)",
     "Target (₹)",
     "Entry / Target (₹)",
     "R:R",
+    "Downside Risk Score",
+    "Downside Risk Tier",
+    "Downside Risk",
+    "1Y Max DD (%)",
+    "95% Mo. VaR (%)",
+    "95% Mo. CVaR (%)",
+    "Downside Dev (%)",
+    "Sortino",
+    "Downside Beta",
+    "SL Risk (%)",
+    "Daily Liq (₹ Cr)",
+    "Liquidity Caution",
+    "Max Alloc (%)",
+    "opportunity_score",
+    "base_match_score",
     "conviction_verdict",
     "overlay_geometry",
     "fundamental_strengths",
     "technical_rules",
 ]
+
 _TERM_WEIGHTS = {
     "intraday": {
         "fundamental": 0.10,
@@ -111,6 +218,7 @@ _TERM_WEIGHTS = {
         "risk_reward": 0.15,
     },
 }
+
 _TERM_ALIASES = {
     "short-term-(swing)": "short-term",
     "short-term-/-swing-(2–12-weeks)": "short-term",
@@ -128,6 +236,108 @@ def format_stock_ticker(ticker: str) -> str:
     return f"{formatted}.NS"
 
 
+def _curated_universe_frame(source: str = "curated") -> pd.DataFrame:
+    rows = [
+        {
+            "ticker": ticker,
+            "industry": meta["industry"],
+            "cap_bucket": meta["cap_bucket"],
+            "source": source,
+        }
+        for ticker, meta in CURATED_ALL_CAP_UNIVERSE.items()
+    ]
+    return pd.DataFrame(rows, columns=["ticker", "industry", "cap_bucket", "source"])
+
+
+@st.cache_data(ttl=604800, persist="disk", show_spinner=False)
+def _fetch_official_constituents_cached() -> pd.DataFrame:
+    """Download and deduplicate official NSE Large, Mid, and Small Cap CSV lists."""
+    records: dict[str, dict[str, str]] = {}
+    for cap_bucket, url in _NIFTY_CONSTITUENT_URLS:
+        response = requests.get(url, headers=_NIFTY_REQUEST_HEADERS, timeout=5)
+        if hasattr(response, "raise_for_status"):
+            response.raise_for_status()
+        text = getattr(response, "text", "") or ""
+        if "<html" in text[:300].casefold() or "," not in text:
+            continue
+        frame = pd.read_csv(io.StringIO(text))
+        col_map = {str(col).strip().casefold(): col for col in frame.columns}
+        symbol_col = col_map.get("symbol")
+        industry_col = col_map.get("industry")
+        if symbol_col is None:
+            continue
+        for _, row in frame.iterrows():
+            raw_symbol = str(row.get(symbol_col) or "").strip().upper()
+            if not raw_symbol or raw_symbol.startswith("DUMMY") or raw_symbol == "NAN":
+                continue
+            ticker = format_stock_ticker(raw_symbol)
+            if not ticker:
+                continue
+            industry = (
+                str(row.get(industry_col) or "Unknown").strip()
+                if industry_col is not None
+                else "Unknown"
+            ) or "Unknown"
+            existing = records.get(ticker)
+            if existing is None or (
+                _CAP_TIER_PRIORITY[cap_bucket]
+                < _CAP_TIER_PRIORITY[existing["cap_bucket"]]
+            ):
+                records[ticker] = {
+                    "ticker": ticker,
+                    "industry": industry,
+                    "cap_bucket": cap_bucket,
+                    "source": "niftyindices",
+                }
+
+    if not records:
+        raise RuntimeError("Official NSE constituent CSVs returned no symbols")
+    return pd.DataFrame(
+        list(records.values()),
+        columns=["ticker", "industry", "cap_bucket", "source"],
+    )
+
+
+def get_all_cap_universe(mode: str = "curated") -> pd.DataFrame:
+    """Return the multi-cap NSE stock universe for curated or extended deep-scan modes."""
+    normalized = str(mode or "curated").strip().casefold()
+    if any(token in normalized for token in ("extended", "500", "deep")):
+        try:
+            official = _fetch_official_constituents_cached()
+            if isinstance(official, pd.DataFrame) and not official.empty:
+                return official.copy()
+        except Exception:
+            return _curated_universe_frame(source="curated_fallback")
+    return _curated_universe_frame(source="curated")
+
+
+def classify_amfi_cap_tier(
+    market_cap_inr: Any,
+    fallback_tier: str = "Small Cap",
+) -> tuple[str, float]:
+    """Classify a stock using July 2026 AMFI/SEBI market-cap cutoffs (in ₹ Cr)."""
+    fallback = (
+        fallback_tier
+        if fallback_tier in _CAP_TIER_PRIORITY
+        else "Small Cap"
+    )
+    if isinstance(market_cap_inr, bool):
+        return fallback, np.nan
+    try:
+        cap_val = float(market_cap_inr)
+    except (TypeError, ValueError):
+        return fallback, np.nan
+    if not math.isfinite(cap_val) or cap_val <= 0:
+        return fallback, np.nan
+
+    cap_cr = cap_val / 1e7
+    if cap_cr >= _AMFI_LARGE_CAP_CR:
+        return "Large Cap", round(cap_cr, 2)
+    if cap_cr >= _AMFI_MID_CAP_CR:
+        return "Mid Cap", round(cap_cr, 2)
+    return "Small Cap", round(cap_cr, 2)
+
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def _download_batch_cached(symbols: tuple[str, ...]) -> pd.DataFrame:
     try:
@@ -142,6 +352,19 @@ def _download_batch_cached(symbols: tuple[str, ...]) -> pd.DataFrame:
         )
     except Exception:
         return pd.DataFrame()
+
+
+@st.cache_data(ttl=1800, persist="disk", show_spinner=False)
+def _download_stage1_batch_cached(symbols: tuple[str, ...]) -> pd.DataFrame:
+    return yf.download(
+        tickers=list(symbols),
+        period="1y",
+        interval="1d",
+        group_by="ticker",
+        auto_adjust=True,
+        progress=False,
+        threads=True,
+    )
 
 
 def _empty_ohlcv() -> pd.DataFrame:
@@ -217,6 +440,48 @@ def load_batch_ohlcv(symbols: list[str]) -> dict[str, pd.DataFrame]:
     return {symbol: results[symbol] for symbol in formatted_symbols}
 
 
+_DEFAULT_LOAD_BATCH_OHLCV = load_batch_ohlcv
+
+
+def load_stage1_ohlcv(
+    symbols: list[str],
+    include_benchmark: bool = True,
+) -> tuple[dict[str, pd.DataFrame], pd.DataFrame]:
+    """Load 1Y daily OHLCV (plus ^NSEI benchmark) in disk-cached 25-ticker chunks."""
+    formatted_symbols = list(
+        dict.fromkeys(filter(None, map(format_stock_ticker, symbols)))
+    )
+    if not formatted_symbols:
+        return {}, _empty_ohlcv()
+
+    download_list = list(formatted_symbols)
+    if include_benchmark and _BENCHMARK_SYMBOL not in download_list:
+        download_list.append(_BENCHMARK_SYMBOL)
+
+    results: dict[str, pd.DataFrame] = {}
+    chunk_count = (len(download_list) + _STAGE1_BATCH_SIZE - 1) // _STAGE1_BATCH_SIZE
+    with ThreadPoolExecutor(max_workers=min(4, max(1, chunk_count))) as executor:
+        futures = {}
+        for start in range(0, len(download_list), _STAGE1_BATCH_SIZE):
+            batch_symbols = tuple(download_list[start : start + _STAGE1_BATCH_SIZE])
+            futures[
+                executor.submit(_download_stage1_batch_cached, batch_symbols)
+            ] = batch_symbols
+
+        for future in as_completed(futures):
+            batch_symbols = futures[future]
+            try:
+                batch = future.result()
+            except Exception:
+                batch = pd.DataFrame()
+            for symbol in batch_symbols:
+                results[symbol] = _extract_ticker_frame(batch, symbol, batch_symbols)
+
+    benchmark_df = results.get(_BENCHMARK_SYMBOL, _empty_ohlcv())
+    stock_frames = {symbol: results.get(symbol, _empty_ohlcv()) for symbol in formatted_symbols}
+    return stock_frames, benchmark_df
+
+
 @st.cache_data(ttl=900, show_spinner=False)
 def _download_intraday_batch_cached(symbols: tuple[str, ...]) -> pd.DataFrame:
     try:
@@ -266,21 +531,24 @@ def load_batch_intraday_ohlcv(
     return {symbol: results[symbol] for symbol in formatted_symbols}
 
 
-@st.cache_data(ttl=21600, show_spinner=False)
+@st.cache_data(ttl=21600, persist="disk", show_spinner=False)
 def _fetch_stock_fundamentals_cached(symbol: str) -> dict[str, Any]:
-    try:
-        info = yf.Ticker(symbol).info
-        return info if isinstance(info, dict) else {}
-    except Exception:
-        return {}
+    info = yf.Ticker(symbol).info
+    if not isinstance(info, dict) or not info:
+        raise RuntimeError(f"Empty fundamentals response for {symbol}")
+    return info
 
 
 def fetch_stock_fundamentals(symbol: str) -> dict[str, Any]:
-    """Fetch cached yfinance fundamentals, returning an empty mapping on failure."""
+    """Fetch disk-cached yfinance fundamentals, returning {} cleanly on failure."""
     formatted = format_stock_ticker(symbol)
     if not formatted:
         return {}
-    return _fetch_stock_fundamentals_cached(formatted)
+    try:
+        info = _fetch_stock_fundamentals_cached(formatted)
+        return info if isinstance(info, dict) else {}
+    except Exception:
+        return {}
 
 
 def fetch_fundamentals_batch(
@@ -375,6 +643,264 @@ def score_fundamentals(info: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _extract_clean_close_and_volume(
+    df: pd.DataFrame | None,
+) -> tuple[pd.Series, pd.Series, float]:
+    """Return aligned clean positive Close series, Volume series, and 14-day ATR."""
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return pd.Series(dtype=float), pd.Series(dtype=float), 0.0
+
+    col_map = {str(col).strip().casefold(): col for col in df.columns}
+    close_col = col_map.get("close") or col_map.get("adj close")
+    if close_col is None:
+        return pd.Series(dtype=float), pd.Series(dtype=float), 0.0
+
+    close = pd.to_numeric(df[close_col], errors="coerce").replace([np.inf, -np.inf], np.nan)
+    valid = close.notna() & (close > 0)
+    close = close.loc[valid]
+    if close.empty:
+        return pd.Series(dtype=float), pd.Series(dtype=float), 0.0
+
+    idx = close.index
+    if isinstance(idx, pd.DatetimeIndex):
+        norm_idx = idx.tz_localize(None).normalize() if idx.tz is not None else idx.normalize()
+    else:
+        norm_idx = idx
+
+    high_col = col_map.get("high")
+    low_col = col_map.get("low")
+    vol_col = col_map.get("volume")
+
+    high = (
+        pd.to_numeric(df.loc[valid, high_col], errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(close)
+        if high_col is not None
+        else close.copy()
+    )
+    low = (
+        pd.to_numeric(df.loc[valid, low_col], errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(close)
+        if low_col is not None
+        else close.copy()
+    )
+    volume = (
+        pd.to_numeric(df.loc[valid, vol_col], errors="coerce").replace([np.inf, -np.inf], np.nan).fillna(0.0).clip(lower=0.0)
+        if vol_col is not None
+        else pd.Series(0.0, index=close.index)
+    )
+
+    frame = pd.DataFrame(
+        {"Close": close.to_numpy(dtype=float), "High": high.to_numpy(dtype=float), "Low": low.to_numpy(dtype=float), "Volume": volume.to_numpy(dtype=float)},
+        index=norm_idx,
+    )
+    frame = frame.loc[~frame.index.duplicated(keep="last")].sort_index().tail(252)
+
+    c_arr = frame["Close"].to_numpy(dtype=float)
+    h_arr = frame["High"].to_numpy(dtype=float)
+    l_arr = frame["Low"].to_numpy(dtype=float)
+    prev_c = np.r_[c_arr[0], c_arr[:-1]]
+    tr = np.maximum(h_arr - l_arr, np.maximum(np.abs(h_arr - prev_c), np.abs(l_arr - prev_c)))
+    atr = float(np.mean(tr[max(0, len(c_arr) - 14) :]))
+    if not math.isfinite(atr) or atr <= 0:
+        atr = float(np.mean(np.abs(np.diff(c_arr)))) if len(c_arr) > 1 else float(c_arr[-1] * 0.02)
+    return frame["Close"], frame["Volume"], max(atr, 1e-6)
+
+
+def _risk_tier_from_score(score: float) -> str:
+    if score < 35.0:
+        return "Low Risk"
+    if score < 58.0:
+        return "Moderate Risk"
+    if score < 78.0:
+        return "High Risk"
+    return "Extreme Risk"
+
+
+def _format_downside_risk_label(tier: str, score: float) -> str:
+    prefix = "▲" if tier == "Low Risk" else ("●" if tier == "Moderate Risk" else "▼")
+    short_tier = tier.replace(" Risk", "")
+    return f"{prefix} {short_tier} ({score:.1f})"
+
+
+def _risk_budgeted_position_size(
+    stop_loss_risk_pct: float,
+    cap_tier: str,
+    risk_tier: str,
+    target_portfolio_risk_pct: float = 0.6,
+) -> float:
+    raw_pct = (target_portfolio_risk_pct / max(float(stop_loss_risk_pct), 5.0)) * 100.0
+    cap_limit = _CAP_POSITION_LIMITS.get(cap_tier, 6.0)
+    if risk_tier == "Extreme Risk":
+        cap_limit = min(cap_limit, 2.0)
+    return round(float(max(0.5, min(raw_pct, cap_limit))), 2)
+
+
+def compute_downside_risk(
+    stock_df: pd.DataFrame,
+    benchmark_df: pd.DataFrame | None = None,
+    *,
+    entry_price: float | None = None,
+    stop_loss: float | None = None,
+    atr_value: float | None = None,
+    cap_tier: str = "Large Cap",
+    rf_annual: float = 0.068,
+    target_portfolio_risk_pct: float = 0.6,
+) -> dict[str, Any]:
+    """Compute institutional downside risk metrics, composite risk score, and position size."""
+    close, volume, computed_atr = _extract_clean_close_and_volume(stock_df)
+    bench_close, _, _ = _extract_clean_close_and_volume(benchmark_df)
+
+    if close.size < 2:
+        sl_risk_pct = 5.0
+        risk_tier = "Moderate Risk"
+        risk_score = 50.0
+        return {
+            "max_drawdown_pct": 0.0,
+            "downside_vol_pct": 0.0,
+            "sortino_ratio": 0.0,
+            "var_95_monthly_pct": 0.0,
+            "cvar_95_monthly_pct": 0.0,
+            "downside_beta": 1.0,
+            "stop_loss_risk_pct": sl_risk_pct,
+            "avg_daily_turnover_cr": 0.0,
+            "liquidity_caution": True,
+            "downside_risk_score": risk_score,
+            "risk_tier": risk_tier,
+            "downside_risk_label": _format_downside_risk_label(risk_tier, risk_score),
+            "max_position_pct": _risk_budgeted_position_size(
+                sl_risk_pct, cap_tier, risk_tier, target_portfolio_risk_pct
+            ),
+        }
+
+    daily_ret = close.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+    cummax = close.cummax()
+    drawdown = (close - cummax) / cummax
+    max_drawdown_pct = round(float(abs(drawdown.min()) * 100.0), 2)
+
+    daily_rf = (1.0 + rf_annual) ** (1.0 / 252.0) - 1.0
+    ret_arr = daily_ret.to_numpy(dtype=float)
+    downside_diff = np.minimum(0.0, ret_arr - daily_rf)
+    downside_dev_annual = float(np.sqrt(np.mean(downside_diff**2)) * math.sqrt(252.0))
+    downside_vol_pct = round(downside_dev_annual * 100.0, 2)
+
+    elapsed_years = max(len(ret_arr) / 252.0, 1.0 / 252.0)
+    total_growth = float(close.iloc[-1] / close.iloc[0])
+    ann_return = total_growth ** (1.0 / elapsed_years) - 1.0 if total_growth > 0 else 0.0
+    if downside_dev_annual > 1e-12:
+        sortino_ratio = round(
+            float(np.clip((ann_return - rf_annual) / downside_dev_annual, -10.0, 20.0)),
+            2,
+        )
+    else:
+        sortino_ratio = 3.0 if ann_return > rf_annual else 0.0
+
+    q5 = float(np.percentile(ret_arr, 5))
+    tail = ret_arr[ret_arr <= q5]
+    es_daily = float(np.mean(tail)) if tail.size > 0 else q5
+    var_95_monthly_pct = round(float(max(0.0, -q5) * math.sqrt(21.0) * 100.0), 2)
+    cvar_95_monthly_pct = round(float(max(0.0, -es_daily) * math.sqrt(21.0) * 100.0), 2)
+
+    downside_beta = 1.0
+    if bench_close.size >= 6:
+        bench_ret = bench_close.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+        aligned = pd.concat({"stock": daily_ret, "bench": bench_ret}, axis=1).dropna()
+        down_days = aligned.loc[aligned["bench"] < 0]
+        if len(down_days) >= 5:
+            bench_var = float(down_days["bench"].var(ddof=1))
+            if math.isfinite(bench_var) and bench_var > 1e-12:
+                cov = float(down_days["stock"].cov(down_days["bench"]))
+                if math.isfinite(cov):
+                    downside_beta = round(float(np.clip(cov / bench_var, -2.0, 5.0)), 2)
+
+    cmp_price = float(close.iloc[-1])
+    atr_to_use = (
+        float(atr_value)
+        if atr_value is not None and math.isfinite(float(atr_value)) and float(atr_value) > 0
+        else computed_atr
+    )
+    if (
+        stop_loss is not None
+        and math.isfinite(float(stop_loss))
+        and 0.0 < float(stop_loss) < cmp_price
+    ):
+        sl_risk_pct = ((cmp_price - float(stop_loss)) / cmp_price) * 100.0
+    elif (
+        entry_price is not None
+        and stop_loss is not None
+        and math.isfinite(float(entry_price))
+        and math.isfinite(float(stop_loss))
+        and 0.0 < float(stop_loss) < float(entry_price)
+    ):
+        sl_risk_pct = ((float(entry_price) - float(stop_loss)) / float(entry_price)) * 100.0
+    else:
+        sl_risk_pct = (2.0 * atr_to_use / cmp_price) * 100.0
+    stop_loss_risk_pct = round(float(max(0.0, min(80.0, sl_risk_pct))), 2)
+
+    recent_turnover = (close * volume).tail(20)
+    avg_daily_turnover_cr = round(
+        float(recent_turnover.mean() / 1e7) if not recent_turnover.empty else 0.0,
+        2,
+    )
+    liquidity_caution = bool(avg_daily_turnover_cr < 10.0)
+
+    # Composite Downside Risk Score (0-100; Higher = Riskier)
+    if max_drawdown_pct <= 10.0:
+        dd_risk = max_drawdown_pct * 1.5
+    else:
+        dd_risk = min(100.0, 15.0 + (max_drawdown_pct - 10.0) * (85.0 / 35.0))
+
+    cvar_risk = min(100.0, max(0.0, cvar_95_monthly_pct * (100.0 / 30.0)))
+
+    if downside_beta <= 0.5:
+        beta_risk = max(0.0, downside_beta * 20.0)
+    elif downside_beta <= 1.5:
+        beta_risk = 10.0 + (downside_beta - 0.5) * 55.0
+    else:
+        beta_risk = min(100.0, 65.0 + (downside_beta - 1.5) * 70.0)
+
+    sl_risk = min(100.0, max(0.0, stop_loss_risk_pct * (100.0 / 20.0)))
+
+    if avg_daily_turnover_cr >= 10.0:
+        liq_risk = 0.0
+    elif avg_daily_turnover_cr >= 3.0:
+        liq_risk = ((10.0 - avg_daily_turnover_cr) / 7.0) * 100.0
+    else:
+        liq_risk = 100.0
+
+    downside_risk_score = round(
+        float(
+            np.clip(
+                0.30 * dd_risk
+                + 0.25 * cvar_risk
+                + 0.20 * beta_risk
+                + 0.15 * sl_risk
+                + 0.10 * liq_risk,
+                0.0,
+                100.0,
+            )
+        ),
+        2,
+    )
+    risk_tier = _risk_tier_from_score(downside_risk_score)
+    max_position_pct = _risk_budgeted_position_size(
+        stop_loss_risk_pct, cap_tier, risk_tier, target_portfolio_risk_pct
+    )
+
+    return {
+        "max_drawdown_pct": max_drawdown_pct,
+        "downside_vol_pct": downside_vol_pct,
+        "sortino_ratio": sortino_ratio,
+        "var_95_monthly_pct": var_95_monthly_pct,
+        "cvar_95_monthly_pct": cvar_95_monthly_pct,
+        "downside_beta": downside_beta,
+        "stop_loss_risk_pct": stop_loss_risk_pct,
+        "avg_daily_turnover_cr": avg_daily_turnover_cr,
+        "liquidity_caution": liquidity_caution,
+        "downside_risk_score": downside_risk_score,
+        "risk_tier": risk_tier,
+        "downside_risk_label": _format_downside_risk_label(risk_tier, downside_risk_score),
+        "max_position_pct": max_position_pct,
+    }
+
+
 def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
     """Detect a bounded bullish chart setup from a daily OHLCV frame."""
     if df is None or not isinstance(df, pd.DataFrame) or df.empty:
@@ -428,7 +954,6 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
     close = series_for("Close")
     high = series_for("High")
     low = series_for("Low")
-    open_prices = series_for("Open")
     if close.size == 0:
         close = series_for("Adj Close")
 
@@ -441,11 +966,6 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
         low = close.copy()
     high = np.nan_to_num(high, nan=close)
     low = np.nan_to_num(low, nan=close)
-    open_prices = (
-        np.nan_to_num(open_prices, nan=close)
-        if open_prices.size == close.size
-        else close.copy()
-    )
 
     n = len(close)
     previous_close = np.r_[close[0], close[:-1]]
@@ -456,29 +976,29 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
             np.abs(low - previous_close),
         ),
     )
-    atr = float(np.mean(true_range[max(0, n - 14):n]))
+    atr = float(np.mean(true_range[max(0, n - 14) : n]))
     if not math.isfinite(atr) or atr <= 0:
         atr = float(np.mean(np.abs(np.diff(close)))) if n > 1 else 0.0
     atr = max(float(atr), abs(float(np.median(close))) * 1e-6, 1e-9)
 
     prominence = max(0.5 * atr, abs(float(np.mean(close))) * 1e-6)
-    peaks, peak_properties = scipy.signal.find_peaks(
+    peaks, _ = scipy.signal.find_peaks(
         close, prominence=prominence, distance=6
     )
-    troughs, trough_properties = scipy.signal.find_peaks(
+    troughs, _ = scipy.signal.find_peaks(
         -close, prominence=prominence, distance=6
     )
 
     candidates: list[dict[str, Any]] = []
     pivot_indices = list(peaks) + list(troughs)
     pivot_points = [
-        {"index": int(index), "price": float(close[index]),
-         "type": "peak" if index in set(peaks) else "trough"}
+        {
+            "index": int(index),
+            "price": float(close[index]),
+            "type": "peak" if index in set(peaks) else "trough",
+        }
         for index in sorted(pivot_indices)
     ]
-
-    resistance = float(np.max(close[-min(n, 20):]))
-    support = float(np.min(close[-min(n, 20):]))
 
     if len(troughs) >= 2:
         trough_pairs: list[tuple[int, int]] = []
@@ -531,15 +1051,15 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
                 ))
 
     if n >= 20:
-        first_third = close[:n // 3]
-        middle_third = close[n // 3:2 * n // 3]
-        recent = close[-n // 3:]
+        first_third = close[: n // 3]
+        middle_third = close[n // 3 : 2 * n // 3]
+        recent = close[-n // 3 :]
         recent_high = float(np.max(recent))
         recent_low = float(np.min(recent))
         first_low = float(np.min(first_third))
         middle_low = float(np.min(middle_third))
         if (
-            recent_high > float(np.max(close[:-n // 3]))
+            recent_high > float(np.max(close[: -n // 3]))
             and middle_low > first_low
             and recent_low > middle_low
             and len(peaks) >= 2
@@ -562,10 +1082,10 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
             ))
 
     if n >= 30:
-        first = close[:n - n // 3]
-        recent = close[-n // 3:]
+        first = close[: n - n // 3]
+        recent = close[-n // 3 :]
         baseline = float(np.mean(first))
-        recent_move = float(np.mean(recent[-max(5, n // 20):]) - np.mean(recent[:max(5, n // 20)]))
+        recent_move = float(np.mean(recent[-max(5, n // 20) :]) - np.mean(recent[: max(5, n // 20)]))
         contraction = float(np.std(recent)) < float(np.std(first)) * 0.75
         if baseline > 0 and recent_move > 0 and contraction:
             entry = float(np.max(recent))
@@ -643,7 +1163,7 @@ def detect_chart_patterns(df: pd.DataFrame) -> dict[str, Any]:
         return max(candidates, key=lambda candidate: float(candidate["confidence_score"]))
 
     if n >= 5:
-        recent = close[-min(20, n):]
+        recent = close[-min(20, n) :]
         slope = float((recent[-1] - recent[0]) / max(1, len(recent) - 1))
         spread = float(np.max(recent) - np.min(recent))
         if abs(slope) <= max(0.15 * atr, spread / max(20, len(recent))):
@@ -843,12 +1363,25 @@ def _intraday_technical_score(frame: pd.DataFrame) -> tuple[float, list[str]]:
     return round(0.4 * vwap_score + 0.3 * rvol_score + 0.3 * rsi_score, 2), rules
 
 
+def _optional_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
 def find_stock_opportunities(
     investment_term: str,
     filters: dict[str, Any] | None = None,
     universe: list[str] | None = None,
+    *,
+    scan_scope: str = "curated",
+    risk_profile: str = "Balanced",
 ) -> pd.DataFrame:
-    """Rank NSE opportunities using a term-specific blend of fundamentals and setups."""
+    """Rank all-cap NSE opportunities with term weights and downside risk discipline."""
     term = str(investment_term or "").strip().casefold().replace("_", "-")
     term = "-".join(term.split())
     term = _TERM_ALIASES.get(term, term)
@@ -857,52 +1390,185 @@ def find_stock_opportunities(
             "investment_term must be Intraday, Short-Term, Medium-Term, or Long-Term"
         )
 
-    symbols = list(
-        dict.fromkeys(
-            filter(
-                None,
-                map(
-                    format_stock_ticker,
-                    NSE_UNIVERSE if universe is None else universe,
-                ),
+    filters = filters if isinstance(filters, dict) else {}
+    effective_scope = str(filters.get("scan_scope", scan_scope) or "curated")
+    effective_risk_profile = str(
+        filters.get("risk_profile", risk_profile) or "Balanced"
+    ).strip().casefold()
+    safety_weight = _RISK_PROFILE_SAFETY_WEIGHTS.get(effective_risk_profile, 0.20)
+
+    cap_filter_raw = filters.get("cap_tier")
+    cap_filter = (
+        None
+        if not cap_filter_raw or str(cap_filter_raw).strip().casefold() in ("all", "all caps")
+        else str(cap_filter_raw).strip()
+    )
+
+    cap_bucket_map: dict[str, str] = {}
+    industry_map: dict[str, str] = {}
+    if universe is not None:
+        symbols = list(
+            dict.fromkeys(
+                filter(None, map(format_stock_ticker, universe))
             )
         )
-    )
+        for sym in symbols:
+            meta = CURATED_ALL_CAP_UNIVERSE.get(sym, {})
+            cap_bucket_map[sym] = meta.get("cap_bucket", "Large Cap")
+            industry_map[sym] = meta.get("industry", "Unknown")
+    else:
+        universe_df = get_all_cap_universe(mode=effective_scope)
+        if cap_filter is not None and any(
+            token in effective_scope.casefold() for token in ("extended", "500", "deep")
+        ):
+            universe_df = universe_df.loc[
+                universe_df["cap_bucket"].str.casefold() == cap_filter.casefold()
+            ]
+        symbols = []
+        for _, urow in universe_df.iterrows():
+            sym = format_stock_ticker(str(urow.get("ticker") or ""))
+            if not sym or sym in cap_bucket_map:
+                continue
+            symbols.append(sym)
+            cap_bucket_map[sym] = str(urow.get("cap_bucket") or "Large Cap")
+            industry_map[sym] = str(urow.get("industry") or "Unknown")
+
     if not symbols:
         return pd.DataFrame(columns=_OPPORTUNITY_COLUMNS)
 
-    try:
-        daily_data = load_batch_ohlcv(symbols)
-    except Exception:
-        daily_data = {}
+    # Stage 1: Batch OHLCV + benchmark download, pattern detection, and downside risk
+    benchmark_df = _empty_ohlcv()
+    if load_batch_ohlcv is not _DEFAULT_LOAD_BATCH_OHLCV:
+        try:
+            daily_data = load_batch_ohlcv(symbols)
+        except Exception:
+            daily_data = {}
+    else:
+        try:
+            daily_data, benchmark_df = load_stage1_ohlcv(symbols)
+        except Exception:
+            daily_data, benchmark_df = {}, _empty_ohlcv()
+
     if not isinstance(daily_data, dict):
         daily_data = {}
+    if not isinstance(benchmark_df, pd.DataFrame):
+        benchmark_df = _empty_ohlcv()
+
+    weights = _TERM_WEIGHTS[term]
+    is_extended = any(
+        token in effective_scope.casefold() for token in ("extended", "500", "deep")
+    )
+
+    stage1_candidates: list[dict[str, Any]] = []
+    for symbol in symbols:
+        daily = daily_data.get(symbol, _empty_ohlcv())
+        if not isinstance(daily, pd.DataFrame):
+            daily = _empty_ohlcv()
+        try:
+            pattern = detect_chart_patterns(daily)
+        except Exception:
+            pattern = _neutral_chart_result("Insufficient Data", "Structural fallback")
+        if not isinstance(pattern, dict):
+            pattern = _neutral_chart_result("Insufficient Data", "Structural fallback")
+
+        initial_cap = cap_bucket_map.get(symbol, "Large Cap")
+        pattern_category = str(pattern.get("pattern_category") or "Other")
+        pattern_stop = _optional_float(pattern.get("stop_loss"))
+        pattern_entry = _optional_float(pattern.get("entry"))
+        if pattern_category == "Structural fallback":
+            pattern_stop = None
+
+        risk_metrics = compute_downside_risk(
+            daily,
+            benchmark_df,
+            entry_price=pattern_entry,
+            stop_loss=pattern_stop,
+            cap_tier=initial_cap,
+        )
+
+        confidence = float(
+            np.clip(
+                _opportunity_score_value(pattern.get("confidence_score"), 35.0),
+                0.0,
+                100.0,
+            )
+        )
+        risk_reward = max(
+            0.0,
+            _opportunity_score_value(pattern.get("risk_reward_ratio"), 0.0),
+        )
+        rr_score = float(np.clip(risk_reward, 0.0, 5.0) * 20.0)
+        prelim_score = (
+            confidence * weights["technical"]
+            + rr_score * weights["risk_reward"]
+            + (100.0 - risk_metrics["downside_risk_score"]) * safety_weight
+        )
+        stage1_candidates.append(
+            {
+                "symbol": symbol,
+                "initial_cap": initial_cap,
+                "daily": daily,
+                "pattern": pattern,
+                "risk": risk_metrics,
+                "prelim_score": prelim_score,
+            }
+        )
+
+    # Shortlist top 20 per cap tier (max 60 total) in Extended Nifty 500 mode
+    if is_extended and len(stage1_candidates) > 60:
+        shortlisted: list[dict[str, Any]] = []
+        for tier in ("Large Cap", "Mid Cap", "Small Cap"):
+            tier_items = [c for c in stage1_candidates if c["initial_cap"] == tier]
+            tier_items.sort(key=lambda item: (-item["prelim_score"], item["symbol"]))
+            shortlisted.extend(tier_items[:20])
+        stage1_candidates = shortlisted
+    elif is_extended:
+        # Enforce <= 20 per tier whenever a tier exceeds 20 in extended mode
+        shortlisted = []
+        for tier in ("Large Cap", "Mid Cap", "Small Cap"):
+            tier_items = [c for c in stage1_candidates if c["initial_cap"] == tier]
+            tier_items.sort(key=lambda item: (-item["prelim_score"], item["symbol"]))
+            shortlisted.extend(tier_items[:20])
+        stage1_candidates = shortlisted
+
+    shortlisted_symbols = [item["symbol"] for item in stage1_candidates]
+    if not shortlisted_symbols:
+        return pd.DataFrame(columns=_OPPORTUNITY_COLUMNS)
+
+    # Stage 2: Targeted fundamental enrichment (and intraday 5m bars if needed)
     try:
-        fundamentals_data = fetch_fundamentals_batch(symbols)
+        fundamentals_data = fetch_fundamentals_batch(shortlisted_symbols)
     except Exception:
         fundamentals_data = {}
     if not isinstance(fundamentals_data, dict):
         fundamentals_data = {}
+
     intraday_data: dict[str, pd.DataFrame] = {}
     if term == "intraday":
         try:
-            intraday_data = load_batch_intraday_ohlcv(symbols)
+            intraday_data = load_batch_intraday_ohlcv(shortlisted_symbols)
         except Exception:
             intraday_data = {}
     if not isinstance(intraday_data, dict):
         intraday_data = {}
 
-    filters = filters if isinstance(filters, dict) else {}
     sector_filter = filters.get("sector")
     pattern_filter = filters.get("pattern", filters.get("required_pattern"))
     minimum_score = _opportunity_score_value(
         filters.get("min_match_score", filters.get("min_score", 0.0)),
         default=0.0,
     )
+    min_roe = _optional_float(filters.get("min_roe"))
+    max_pe = _optional_float(filters.get("max_pe"))
+    max_de = _optional_float(filters.get("max_de"))
+    max_downside_risk = _optional_float(filters.get("max_downside_risk"))
+    max_drawdown = _optional_float(filters.get("max_drawdown"))
+    min_liquidity_cr = _optional_float(filters.get("min_liquidity_cr"))
+
     if isinstance(sector_filter, str):
         sector_filter = [sector_filter]
     accepted_sectors = (
-        {str(value).strip().casefold() for value in sector_filter}
+        {str(value).strip().casefold() for value in sector_filter if str(value).strip()}
         if isinstance(sector_filter, (list, tuple, set))
         else set()
     )
@@ -915,20 +1581,14 @@ def find_stock_opportunities(
     )
 
     rows: list[dict[str, Any]] = []
-    weights = _TERM_WEIGHTS[term]
-    for symbol in symbols:
+    for item in stage1_candidates:
+        symbol = item["symbol"]
+        daily = item["daily"]
+        pattern = item["pattern"]
+        risk = dict(item["risk"])
+
         info = fundamentals_data.get(symbol, {})
         info = info if isinstance(info, dict) else {}
-        daily = daily_data.get(symbol, _empty_ohlcv())
-        if not isinstance(daily, pd.DataFrame):
-            daily = _empty_ohlcv()
-
-        try:
-            pattern = detect_chart_patterns(daily)
-        except Exception:
-            pattern = _neutral_chart_result("Insufficient Data", "Structural fallback")
-        if not isinstance(pattern, dict):
-            pattern = _neutral_chart_result("Insufficient Data", "Structural fallback")
 
         close_column = next(
             (
@@ -954,8 +1614,19 @@ def find_stock_opportunities(
         if current_price is None or current_price <= 0:
             continue
 
+        cap_tier, market_cap_cr = classify_amfi_cap_tier(
+            info.get("marketCap"),
+            fallback_tier=item["initial_cap"],
+        )
+        risk["max_position_pct"] = _risk_budgeted_position_size(
+            risk["stop_loss_risk_pct"],
+            cap_tier,
+            risk["risk_tier"],
+        )
+
         fundamental = score_fundamentals(info)
         fundamental_score = float(fundamental["fundamental_score"])
+        debt_exempt = bool(fundamental.get("debt_exempt"))
         confidence = float(
             np.clip(
                 _opportunity_score_value(pattern.get("confidence_score"), 35.0),
@@ -970,6 +1641,7 @@ def find_stock_opportunities(
         growth = _finite_number(info, "revenueGrowth")
         if growth is None:
             growth = _finite_number(info, "earningsGrowth")
+
         if term == "intraday":
             intraday_frame = intraday_data.get(symbol)
             if not isinstance(intraday_frame, pd.DataFrame) or intraday_frame.empty:
@@ -988,16 +1660,36 @@ def find_stock_opportunities(
                 technical_rules = ["Pattern confidence used as technical signal"]
 
         risk_reward_score = float(np.clip(risk_reward, 0.0, 5.0) * 20.0)
-        match_score = round(
+        base_match_score = round(
             fundamental_score * weights["fundamental"]
             + technical_score * weights["technical"]
             + risk_reward_score * weights["risk_reward"],
             2,
         )
+        downside_safety_score = 100.0 - float(risk["downside_risk_score"])
+        opportunity_score = round(
+            float(
+                np.clip(
+                    (1.0 - safety_weight) * base_match_score
+                    + safety_weight * downside_safety_score,
+                    0.0,
+                    100.0,
+                )
+            ),
+            2,
+        )
 
-        sector = str(info.get("sector") or "Unknown")
+        sector = str(info.get("sector") or industry_map.get(symbol) or "Unknown")
         detected_pattern = str(pattern.get("pattern_name") or "Insufficient Data")
         pattern_category = str(pattern.get("pattern_category") or "Other")
+
+        roe = _finite_number(info, "returnOnEquity")
+        roe_pct = round(roe * 100.0, 2) if roe is not None else np.nan
+        pe = _finite_number(info, "trailingPE")
+        de = _finite_number(info, "debtToEquity")
+
+        if cap_filter is not None and cap_tier.casefold() != cap_filter.casefold():
+            continue
         if accepted_sectors and sector.strip().casefold() not in accepted_sectors:
             continue
         if accepted_patterns and not any(
@@ -1006,11 +1698,21 @@ def find_stock_opportunities(
             for requested in accepted_patterns
         ):
             continue
-        if match_score < minimum_score:
+        if opportunity_score < minimum_score:
+            continue
+        if min_roe is not None and min_roe > 0 and (not math.isfinite(roe_pct) or roe_pct < min_roe):
+            continue
+        if max_pe is not None and pe is not None and pe > max_pe:
+            continue
+        if max_de is not None and not debt_exempt and de is not None and de > max_de:
+            continue
+        if max_downside_risk is not None and risk["downside_risk_score"] > max_downside_risk:
+            continue
+        if max_drawdown is not None and risk["max_drawdown_pct"] > max_drawdown:
+            continue
+        if min_liquidity_cr is not None and risk["avg_daily_turnover_cr"] < min_liquidity_cr:
             continue
 
-        roe = _finite_number(info, "returnOnEquity")
-        pe = _finite_number(info, "trailingPE")
         strengths = [
             label.replace("_", " ").title()
             for label, score in fundamental.get("components", {}).items()
@@ -1021,25 +1723,28 @@ def find_stock_opportunities(
         target = _opportunity_score_value(pattern.get("target"), current_price)
         verdict = (
             "Strong Buy"
-            if match_score >= 80
+            if opportunity_score >= 80
             else "Buy"
-            if match_score >= 65
+            if opportunity_score >= 65
             else "Watch"
-            if match_score >= 50
+            if opportunity_score >= 50
             else "Avoid"
         )
         rows.append(
             {
                 "Ticker": symbol,
+                "Cap Tier": cap_tier,
+                "Mkt Cap (₹ Cr)": market_cap_cr,
                 "Sector": sector,
                 "CMP (₹)": round(current_price, 2),
-                "Match Score": match_score,
+                "Match Score": opportunity_score,
                 "Fundamental Score": fundamental_score,
                 "Detected Pattern": detected_pattern,
                 "Pattern Category": pattern_category,
                 "Pattern Confidence (%)": round(confidence, 2),
-                "ROE (%)": round(roe * 100.0, 2) if roe is not None else np.nan,
+                "ROE (%)": roe_pct,
                 "P/E": round(pe, 2) if pe is not None else np.nan,
+                "Debt/Equity": round(de, 2) if de is not None else np.nan,
                 "Rev Growth (%)": (
                     round(growth * 100.0, 2) if growth is not None else np.nan
                 ),
@@ -1048,6 +1753,21 @@ def find_stock_opportunities(
                 "Target (₹)": target,
                 "Entry / Target (₹)": f"₹{entry:,.2f} / ₹{target:,.2f}",
                 "R:R": round(risk_reward, 2),
+                "Downside Risk Score": risk["downside_risk_score"],
+                "Downside Risk Tier": risk["risk_tier"],
+                "Downside Risk": risk["downside_risk_label"],
+                "1Y Max DD (%)": risk["max_drawdown_pct"],
+                "95% Mo. VaR (%)": risk["var_95_monthly_pct"],
+                "95% Mo. CVaR (%)": risk["cvar_95_monthly_pct"],
+                "Downside Dev (%)": risk["downside_vol_pct"],
+                "Sortino": risk["sortino_ratio"],
+                "Downside Beta": risk["downside_beta"],
+                "SL Risk (%)": risk["stop_loss_risk_pct"],
+                "Daily Liq (₹ Cr)": risk["avg_daily_turnover_cr"],
+                "Liquidity Caution": risk["liquidity_caution"],
+                "Max Alloc (%)": risk["max_position_pct"],
+                "opportunity_score": opportunity_score,
+                "base_match_score": base_match_score,
                 "conviction_verdict": verdict,
                 "overlay_geometry": pattern.get("overlay_geometry") or {},
                 "fundamental_strengths": strengths,
