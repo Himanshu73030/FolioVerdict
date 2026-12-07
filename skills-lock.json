@@ -141,6 +141,13 @@
       "skillPath": "skills/finishing-a-development-branch/SKILL.md",
       "computedHash": "7e24d821d45b8f10773edd9f1a4be2fac90eedae4f8fc8e70e34e27e44d3f3c0"
     },
+    "gravitas": {
+      "source": "udaysharmadev/Gravitas",
+      "commit": "d282233136781ee1f200321d85892eadd5a4f8a3",
+      "sourceType": "github",
+      "skillPath": "skills/gravitas/SKILL.md",
+      "computedHash": "62609a8109cc99d9055beff5d5aa55f429f4e22f07be73d2c1d9c040d38d9b8d"
+    },
     "investigate-first": {
       "source": "JuliusBrussee/caveman",
       "commit": "41d4d9afb04a62a4ced3285326998b44895493b1",
