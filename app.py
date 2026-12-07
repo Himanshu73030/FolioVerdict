@@ -52,6 +52,19 @@ PLOTLY_CONFIG = {
     "responsive": True,
 }
 
+
+def has_valid_candlestick_columns(frame: pd.DataFrame) -> bool:
+    """Return whether a frame can safely render the required OHLC candlestick columns."""
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        return False
+    required = ("Open", "High", "Low", "Close")
+    if not all(column in frame.columns for column in required):
+        return False
+    numeric = frame[list(required)].apply(pd.to_numeric, errors="coerce")
+    numeric = numeric.replace([np.inf, -np.inf], np.nan)
+    return bool(numeric.notna().all(axis=None)) and len(numeric) > 0
+
+
 NAV_WORKSPACES = [
     ":material/leaderboard: Ratings",
     ":material/science: Simulate",
@@ -143,6 +156,15 @@ def _initialize_session() -> None:
         st.session_state["scanned_stocks"] = []
     if "selected_screener_ticker" not in st.session_state:
         st.session_state["selected_screener_ticker"] = DEFAULT_WATCHLIST[0]
+    st.session_state.setdefault("stocks_sub_view_toggle", "Deep-Dive & Watchlist")
+    st.session_state.setdefault("opportunity_investment_term", "Medium-Term")
+    st.session_state.setdefault("opportunity_cap_filter", "All Caps")
+    st.session_state.setdefault("opportunity_scan_scope", "Curated All-Cap (Fast · 90 Stocks)")
+    st.session_state.setdefault("opportunity_chart_mode", ":material/candlestick_chart: Pattern & Risk Candlestick")
+    st.session_state.setdefault("opportunity_results", pd.DataFrame())
+    st.session_state.setdefault("opportunity_scan_filters", {})
+    st.session_state.setdefault("opportunity_scan_error", None)
+    st.session_state.setdefault("opportunity_selected_ticker", None)
     if "last_active_workspace" not in st.session_state:
         st.session_state["last_active_workspace"] = NAV_WORKSPACES[0]
 
@@ -4609,6 +4631,783 @@ def _render_portfolio_audit_workspace(
     st.markdown('</div>', unsafe_allow_html=True)
 
 
+def _safe_float_cell(row: pd.Series, column: str, default: float = float("nan")) -> float:
+    if column not in row.index:
+        return default
+    try:
+        val = float(row[column])
+        return val if np.isfinite(val) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _risk_tier_color(risk_tier: str) -> str:
+    return {
+        "Low Risk": "#34D399",
+        "Moderate Risk": "#38BDF8",
+        "High Risk": "#FCD34D",
+        "Extreme Risk": "#FDA4AF",
+    }.get(risk_tier, "#9CA3AF")
+
+
+def _cap_tier_style(cap_tier: str) -> tuple[str, str, str]:
+    styles = {
+        "Large Cap": ("rgba(16, 185, 129, 0.16)", "rgba(16, 185, 129, 0.40)", "#34D399"),
+        "Mid Cap": ("rgba(56, 189, 248, 0.16)", "rgba(56, 189, 248, 0.40)", "#38BDF8"),
+        "Small Cap": ("rgba(245, 158, 11, 0.16)", "rgba(245, 158, 11, 0.40)", "#FCD34D"),
+    }
+    return styles.get(cap_tier, ("rgba(148, 163, 184, 0.14)", "rgba(148, 163, 184, 0.35)", "#CBD5E1"))
+
+
+def _filter_opportunity_results(
+    df: pd.DataFrame,
+    *,
+    cap_tier: str,
+    sectors: list[str],
+    pattern: str,
+    min_match_score: float,
+    min_roe: float,
+    max_pe: float,
+    max_de: float,
+    max_downside_risk: float,
+    max_drawdown: float,
+    min_liquidity_cr: float,
+) -> pd.DataFrame:
+    """Apply responsive client-side filtering inside the Opportunity Finder fragment."""
+    if df is None or df.empty:
+        return pd.DataFrame(columns=df.columns if isinstance(df, pd.DataFrame) else [])
+
+    filtered = df.copy()
+    if cap_tier and cap_tier != "All Caps" and "Cap Tier" in filtered.columns:
+        filtered = filtered.loc[
+            filtered["Cap Tier"].astype(str).str.casefold() == cap_tier.casefold()
+        ]
+    if sectors and "Sector" in filtered.columns:
+        accepted = {s.strip().casefold() for s in sectors if str(s).strip()}
+        if accepted:
+            filtered = filtered.loc[
+                filtered["Sector"].astype(str).str.strip().str.casefold().isin(accepted)
+            ]
+    if pattern and pattern != "All patterns":
+        req = pattern.strip().casefold()
+        cat_match = (
+            filtered["Pattern Category"].astype(str).str.casefold() == req
+            if "Pattern Category" in filtered.columns
+            else pd.Series(False, index=filtered.index)
+        )
+        name_match = (
+            filtered["Detected Pattern"].astype(str).str.casefold().str.contains(req, regex=False)
+            if "Detected Pattern" in filtered.columns
+            else pd.Series(False, index=filtered.index)
+        )
+        filtered = filtered.loc[cat_match | name_match]
+    if "Match Score" in filtered.columns:
+        scores = pd.to_numeric(filtered["Match Score"], errors="coerce").fillna(0.0)
+        filtered = filtered.loc[scores >= float(min_match_score)]
+    if min_roe > 0 and "ROE (%)" in filtered.columns:
+        roe_vals = pd.to_numeric(filtered["ROE (%)"], errors="coerce")
+        filtered = filtered.loc[roe_vals.notna() & (roe_vals >= float(min_roe))]
+    if "P/E" in filtered.columns:
+        pe_vals = pd.to_numeric(filtered["P/E"], errors="coerce")
+        filtered = filtered.loc[pe_vals.isna() | (pe_vals <= float(max_pe))]
+    if "Debt/Equity" in filtered.columns:
+        de_vals = pd.to_numeric(filtered["Debt/Equity"], errors="coerce")
+        sector_series = (
+            filtered["Sector"].astype(str).str.casefold()
+            if "Sector" in filtered.columns
+            else pd.Series("", index=filtered.index)
+        )
+        is_financial = (
+            sector_series.str.contains("financial", regex=False)
+            | sector_series.str.contains("bank", regex=False)
+            | sector_series.str.contains("insurance", regex=False)
+        )
+        filtered = filtered.loc[is_financial | de_vals.isna() | (de_vals <= float(max_de))]
+    if "Downside Risk Score" in filtered.columns:
+        risk_vals = pd.to_numeric(filtered["Downside Risk Score"], errors="coerce").fillna(0.0)
+        filtered = filtered.loc[risk_vals <= float(max_downside_risk)]
+    if "1Y Max DD (%)" in filtered.columns:
+        dd_vals = pd.to_numeric(filtered["1Y Max DD (%)"], errors="coerce").fillna(0.0)
+        filtered = filtered.loc[dd_vals <= float(max_drawdown)]
+    if "Daily Liq (₹ Cr)" in filtered.columns:
+        liq_vals = pd.to_numeric(filtered["Daily Liq (₹ Cr)"], errors="coerce").fillna(float("inf"))
+        filtered = filtered.loc[liq_vals >= float(min_liquidity_cr)]
+    return filtered.reset_index(drop=True)
+
+
+def _render_opportunity_podium_card(row: pd.Series, rank: int, badge_label: str) -> str:
+    cap_tier = str(row.get("Cap Tier") or "Large Cap")
+    cap_bg, cap_border, cap_fg = _cap_tier_style(cap_tier)
+    mkt_cap_cr = _safe_float_cell(row, "Mkt Cap (₹ Cr)")
+    mkt_cap_str = (
+        f"{format_inr(mkt_cap_cr, precision=0, show_symbol=True, compact=False)} Cr"
+        if np.isfinite(mkt_cap_cr) and mkt_cap_cr > 0
+        else "Cap N/A"
+    )
+    ticker = html.escape(str(row["Ticker"]))
+    sector = html.escape(str(row.get("Sector") or "Equity"))
+    match_score = float(_safe_float_cell(row, "Match Score", 50.0))
+    pattern_name = html.escape(str(row.get("Detected Pattern") or "Structural"))
+
+    roe = _safe_float_cell(row, "ROE (%)")
+    pe = _safe_float_cell(row, "P/E")
+    roe_pe_str = (
+        f"{roe:.1f}% / {pe:.1f}x"
+        if np.isfinite(roe) and np.isfinite(pe)
+        else f"{roe:.1f}% / N/A"
+        if np.isfinite(roe)
+        else f"N/A / {pe:.1f}x"
+        if np.isfinite(pe)
+        else "N/A"
+    )
+
+    risk_score = _safe_float_cell(row, "Downside Risk Score", 50.0)
+    risk_tier = str(row.get("Downside Risk Tier") or "Moderate Risk")
+    risk_color = _risk_tier_color(risk_tier)
+    cvar_95 = _safe_float_cell(row, "95% Mo. CVaR (%)", 0.0)
+    sl_risk = _safe_float_cell(row, "SL Risk (%)", 0.0)
+    max_pos = _safe_float_cell(row, "Max Alloc (%)", 0.0)
+    rr_ratio = _safe_float_cell(row, "R:R", 0.0)
+
+    entry = format_inr(float(row["Entry (₹)"]), compact=False)
+    target = format_inr(float(row["Target (₹)"]), compact=False)
+    rank_icon = "trophy" if rank == 1 else "medal"
+
+    return f"""
+    <div class="glass-card podium-card rank-{rank} qs-card-stagger-{rank}" style="min-height:240px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+        <span style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:{cap_bg};border:1px solid {cap_border};color:{cap_fg};font-size:0.66rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase">{html.escape(badge_label)}</span>
+        <span class="qs-icon-badge">{render_icon(rank_icon, size=14, color="#F59E0B")}</span>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:10px;gap:8px">
+        <span style="font-size:1.05rem;font-weight:800;color:#F9FAFB">{ticker}</span>
+        <span class="tabular-nums" style="font-size:0.74rem;color:#9CA3AF;font-weight:600">{html.escape(mkt_cap_str)}</span>
+      </div>
+      <div style="color:#9CA3AF;font-size:0.74rem;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{sector}</div>
+      <div class="score-line" style="margin:10px 0 4px">
+        <span class="score-value tabular-nums" style="font-size:1.6rem;color:#34D399">{match_score:.1f}</span>
+        <span class="score-max">/ 100</span>
+        <span style="margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:0.72rem;color:#D1D5DB;font-weight:600">{render_icon("crosshair", size=12, color="#22D3EE")} {pattern_name}</span>
+      </div>
+      <div class="score-bar-track"><div class="score-bar-fill" style="width:{min(100.0, max(0.0, match_score)):.1f}%"></div></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;margin-top:6px">
+        <div>
+          <span class="mini-label">ROE / P-E</span>
+          <span class="mini-value tabular-nums" style="color:#E5E7EB">{html.escape(roe_pe_str)}</span>
+        </div>
+        <div>
+          <span class="mini-label">Downside Risk</span>
+          <span class="mini-value tabular-nums" style="color:{risk_color}">{html.escape(risk_tier)} · {risk_score:.1f}</span>
+        </div>
+        <div>
+          <span class="mini-label">Est. Worst Mo. (95% CVaR)</span>
+          <span class="mini-value tabular-nums" style="color:#FDA4AF">-{cvar_95:.1f}%</span>
+        </div>
+        <div>
+          <span class="mini-label">SL Risk / Max Pos</span>
+          <span class="mini-value tabular-nums" style="color:#CBD5E1">{sl_risk:.1f}% / {max_pos:.1f}%</span>
+        </div>
+      </div>
+      <div class="tabular-nums" style="color:#9CA3AF;font-size:0.75rem;margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06)">
+        Entry {html.escape(entry)} · Target {html.escape(target)} (R:R {rr_ratio:.2f}x)
+      </div>
+    </div>
+    """
+
+
+@st.fragment
+def _render_stock_opportunity_finder() -> None:
+    """Render cached, all-cap investment-term opportunity discovery with downside risk modeling."""
+    from stock_finder import find_stock_opportunities, load_batch_ohlcv
+
+    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+    try:
+        st.markdown(
+            """
+            <div class="workspace-header">
+              <div>
+                <h2 class="workspace-title">NSE All-Cap Opportunity &amp; Downside Risk Finder</h2>
+                <p class="workspace-subtitle">Large, Mid &amp; Small Cap discovery ranked by term horizon, chart structure, fundamentals, and downside tail risk.</p>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        # Row 1: Investment Term + Market Cap Filter Pills
+        r1_c1, r1_c2 = st.columns([1.2, 1.0], gap="medium")
+        with r1_c1:
+            term = st.segmented_control(
+                "Investment term",
+                options=["Intraday", "Short-Term (Swing)", "Medium-Term", "Long-Term"],
+                key="opportunity_investment_term",
+                selection_mode="single",
+                width="content",
+            )
+            if not term:
+                term = "Medium-Term"
+        with r1_c2:
+            selected_cap = st.segmented_control(
+                "Market cap scope",
+                options=["All Caps", "Large Cap", "Mid Cap", "Small Cap"],
+                key="opportunity_cap_filter",
+                selection_mode="single",
+                width="content",
+            )
+            if not selected_cap:
+                selected_cap = "All Caps"
+
+        raw_existing = st.session_state.get("opportunity_results")
+        base_sectors = [
+            "Technology",
+            "Financial Services",
+            "Consumer Defensive",
+            "Consumer Cyclical",
+            "Industrials",
+            "Healthcare",
+            "Energy",
+            "Basic Materials",
+            "Utilities",
+            "Communication Services",
+            "Real Estate",
+        ]
+        if isinstance(raw_existing, pd.DataFrame) and not raw_existing.empty and "Sector" in raw_existing.columns:
+            dynamic_sectors = [
+                str(s).strip()
+                for s in raw_existing["Sector"].dropna().unique()
+                if str(s).strip() and str(s).strip() != "Unknown"
+            ]
+            sectors = sorted(set(base_sectors) | set(dynamic_sectors))
+        else:
+            sectors = base_sectors
+
+        pattern_options = [
+            "All patterns",
+            "Reversal",
+            "Continuation",
+            "Trend",
+            "Pullback",
+            "Structural fallback",
+        ]
+
+        # Row 2: Scan Scope + Pattern Type + Sector Multiselect
+        r2_c1, r2_c2, r2_c3 = st.columns([1.3, 1.0, 1.5], gap="medium")
+        with r2_c1:
+            scan_scope = st.selectbox(
+                "Universe mode",
+                options=[
+                    "Curated All-Cap (Fast · 90 Stocks)",
+                    "Extended Nifty 500 (Deep Scan)",
+                ],
+                key="opportunity_scan_scope",
+            )
+        with r2_c2:
+            selected_pattern = st.selectbox(
+                "Pattern",
+                options=pattern_options,
+                key="opportunity_pattern_filter",
+            )
+        with r2_c3:
+            selected_sectors = st.multiselect(
+                "Sector",
+                options=sectors,
+                key="opportunity_sector_filter",
+            )
+
+        with st.expander("Fundamental & Downside Risk Guardrails", expanded=False, icon=":material/tune:"):
+            g_col1, g_col2 = st.columns(2, gap="medium")
+            with g_col1:
+                st.caption("Fundamental & match thresholds")
+                minimum_score = st.slider(
+                    "Minimum match score",
+                    min_value=0,
+                    max_value=100,
+                    value=50,
+                    step=5,
+                    key="opportunity_min_match_score",
+                )
+                min_roe = st.slider(
+                    "Min ROE (%)",
+                    min_value=0,
+                    max_value=40,
+                    value=0,
+                    step=2,
+                    key="opportunity_min_roe",
+                )
+                max_pe = st.slider(
+                    "Max P/E",
+                    min_value=10,
+                    max_value=150,
+                    value=120,
+                    step=5,
+                    key="opportunity_max_pe",
+                )
+                max_de = st.slider(
+                    "Max Debt/Equity (%) · Financials auto-exempt",
+                    min_value=0,
+                    max_value=400,
+                    value=250,
+                    step=10,
+                    key="opportunity_max_de",
+                )
+            with g_col2:
+                st.caption("Downside tail-risk & liquidity guardrails")
+                max_downside_risk = st.slider(
+                    "Max Downside Risk Score",
+                    min_value=10,
+                    max_value=100,
+                    value=75,
+                    step=5,
+                    key="opportunity_max_downside_risk",
+                )
+                max_drawdown = st.slider(
+                    "Max 1Y Drawdown (%)",
+                    min_value=10,
+                    max_value=80,
+                    value=35,
+                    step=5,
+                    key="opportunity_max_drawdown",
+                )
+                min_liquidity = st.slider(
+                    "Min Daily Liquidity (₹ Cr)",
+                    min_value=0,
+                    max_value=100,
+                    value=5,
+                    step=1,
+                    key="opportunity_min_liquidity",
+                )
+
+        risk_profile = str(st.session_state.get("risk_profile", "Balanced"))
+        scan_filters: dict[str, Any] = {
+            "cap_tier": selected_cap,
+            "sector": list(selected_sectors),
+            "min_match_score": float(minimum_score),
+            "min_roe": float(min_roe),
+            "max_pe": float(max_pe),
+            "max_de": float(max_de),
+            "max_downside_risk": float(max_downside_risk),
+            "max_drawdown": float(max_drawdown),
+            "min_liquidity_cr": float(min_liquidity),
+            "scan_scope": scan_scope,
+            "risk_profile": risk_profile,
+        }
+        if selected_pattern != "All patterns":
+            scan_filters["pattern"] = selected_pattern
+
+        if st.button(
+            "Scan opportunities",
+            key="opportunity_scan_button",
+            icon=":material/radar:",
+            width="stretch",
+        ):
+            slot = st.container()
+            with slot.skeleton():
+                try:
+                    scanned_df = find_stock_opportunities(term, scan_filters)
+                    st.session_state["opportunity_scan_error"] = None
+                except Exception as exc:
+                    scanned_df = pd.DataFrame()
+                    st.session_state["opportunity_scan_error"] = str(exc)
+                st.session_state["opportunity_results"] = scanned_df
+                st.session_state["opportunity_scan_filters"] = scan_filters
+            if not scanned_df.empty:
+                st.toast("All-cap opportunity scan complete", icon=":material/check_circle:")
+            elif not st.session_state["opportunity_scan_error"]:
+                st.warning("No opportunities matched the selected filters.", icon=":material/warning:")
+
+        raw_results = st.session_state.get("opportunity_results")
+        if not isinstance(raw_results, pd.DataFrame):
+            raw_results = pd.DataFrame()
+            st.session_state["opportunity_results"] = raw_results
+
+        scan_error = st.session_state.get("opportunity_scan_error")
+        if scan_error:
+            st.error(f"Opportunity scan failed: {scan_error}")
+            return
+
+        if raw_results.empty:
+            st.info("Choose term, market-cap scope, and guardrails, then click Scan opportunities.")
+            return
+
+        results = _filter_opportunity_results(
+            raw_results,
+            cap_tier=selected_cap,
+            sectors=list(selected_sectors),
+            pattern=selected_pattern,
+            min_match_score=float(minimum_score),
+            min_roe=float(min_roe),
+            max_pe=float(max_pe),
+            max_de=float(max_de),
+            max_downside_risk=float(max_downside_risk),
+            max_drawdown=float(max_drawdown),
+            min_liquidity_cr=float(min_liquidity),
+        )
+
+        last_scan_filters = st.session_state.get("opportunity_scan_filters") or {}
+        if last_scan_filters:
+            widened = (
+                float(max_downside_risk) > float(last_scan_filters.get("max_downside_risk", 100.0))
+                or float(max_drawdown) > float(last_scan_filters.get("max_drawdown", 100.0))
+                or float(min_liquidity) < float(last_scan_filters.get("min_liquidity_cr", 0.0))
+                or float(minimum_score) < float(last_scan_filters.get("min_match_score", 0.0))
+                or (selected_cap == "All Caps" and last_scan_filters.get("cap_tier") not in (None, "All Caps"))
+            )
+            if widened:
+                st.caption("Guardrails widened beyond last scan — click Scan opportunities to include previously excluded stocks.")
+
+        if results.empty:
+            st.warning("No scanned stocks remain under current cap or downside risk filters.", icon=":material/warning:")
+            return
+
+        # 2. All-Cap Top Suggestions Showcase (3 staggered podium cards)
+        if selected_cap == "All Caps" and "Cap Tier" in results.columns:
+            st.markdown('<p class="section-kicker" style="margin-top:20px">All-Cap Top Suggestions (#1 Per Market-Cap Tier)</p>', unsafe_allow_html=True)
+            tier_cards = st.columns(3)
+            for idx, tier_name in enumerate(("Large Cap", "Mid Cap", "Small Cap"), start=1):
+                tier_rows = results.loc[results["Cap Tier"] == tier_name]
+                with tier_cards[idx - 1]:
+                    if not tier_rows.empty:
+                        st.markdown(
+                            _render_opportunity_podium_card(
+                                tier_rows.iloc[0],
+                                rank=idx,
+                                badge_label=tier_name.upper(),
+                            ),
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        cap_bg, cap_border, cap_fg = _cap_tier_style(tier_name)
+                        st.markdown(
+                            f"""
+                            <div class="empty-state-card qs-card-stagger-{idx}" style="min-height:240px;margin:0;display:flex;flex-direction:column;justify-content:center;align-items:center">
+                              <span style="padding:2px 10px;border-radius:999px;background:{cap_bg};border:1px solid {cap_border};color:{cap_fg};font-size:0.68rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px">{html.escape(tier_name.upper())}</span>
+                              <div class="empty-state-title" style="font-size:0.95rem">No {html.escape(tier_name)} matches</div>
+                              <div class="empty-state-desc" style="margin-bottom:0">Loosen risk or match-score guardrails to surface picks in this tier.</div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+        else:
+            st.markdown(
+                f'<p class="section-kicker" style="margin-top:20px">Top {html.escape(selected_cap)} Opportunities</p>',
+                unsafe_allow_html=True,
+            )
+            top_cards = st.columns(3)
+            for rank, (_, row) in enumerate(results.head(3).iterrows(), start=1):
+                tier_badge = str(row.get("Cap Tier") or selected_cap).upper()
+                with top_cards[rank - 1]:
+                    st.markdown(
+                        _render_opportunity_podium_card(row, rank=rank, badge_label=f"#{rank} · {tier_badge}"),
+                        unsafe_allow_html=True,
+                    )
+
+        # 3. Screened Opportunities Leaderboard
+        st.markdown('<p class="section-kicker" style="margin-top:24px">All-Cap Screened Opportunities Leaderboard</p>', unsafe_allow_html=True)
+        leaderboard_df = pd.DataFrame({
+            "Ticker": results["Ticker"],
+            "Cap Tier": results["Cap Tier"] if "Cap Tier" in results.columns else "Large Cap",
+            "Mkt Cap (₹ Cr)": results["Mkt Cap (₹ Cr)"] if "Mkt Cap (₹ Cr)" in results.columns else np.nan,
+            "Sector": results["Sector"],
+            "CMP (₹)": results["CMP (₹)"],
+            "Match Score": results["Match Score"],
+            "Fundamentals": results["Fundamental Score"],
+            "Detected Pattern": results["Detected Pattern"],
+            "Downside Risk": results["Downside Risk"] if "Downside Risk" in results.columns else "● Moderate (50.0)",
+            "1Y Max DD (%)": results["1Y Max DD (%)"] if "1Y Max DD (%)" in results.columns else np.nan,
+            "95% Mo. CVaR (%)": results["95% Mo. CVaR (%)"] if "95% Mo. CVaR (%)" in results.columns else np.nan,
+            "Downside Beta": results["Downside Beta"] if "Downside Beta" in results.columns else np.nan,
+            "SL Risk (%)": results["SL Risk (%)"] if "SL Risk (%)" in results.columns else np.nan,
+            "R:R": results["R:R"],
+            "Daily Liq (₹ Cr)": results["Daily Liq (₹ Cr)"] if "Daily Liq (₹ Cr)" in results.columns else np.nan,
+            "Max Alloc (%)": results["Max Alloc (%)"] if "Max Alloc (%)" in results.columns else np.nan,
+        })
+        st.dataframe(
+            leaderboard_df,
+            width="stretch",
+            hide_index=True,
+            alt="All-cap NSE opportunity leaderboard with downside risk telemetry",
+            column_config={
+                "Mkt Cap (₹ Cr)": st.column_config.NumberColumn("Mkt Cap (₹ Cr)", format="₹%,.0f"),
+                "CMP (₹)": st.column_config.NumberColumn("CMP (₹)", format="₹%.2f"),
+                "Match Score": st.column_config.ProgressColumn("Match Score", min_value=0, max_value=100, format="%.1f"),
+                "Fundamentals": st.column_config.ProgressColumn("Fundamentals", min_value=0, max_value=100, format="%.1f"),
+                "1Y Max DD (%)": st.column_config.NumberColumn("1Y Max DD (%)", format="%.2f%%"),
+                "95% Mo. CVaR (%)": st.column_config.NumberColumn("95% Mo. CVaR (%)", format="%.2f%%"),
+                "Downside Beta": st.column_config.NumberColumn("Downside Beta", format="%.2fx"),
+                "SL Risk (%)": st.column_config.NumberColumn("SL Risk (%)", format="%.2f%%"),
+                "R:R": st.column_config.NumberColumn("R:R", format="%.2fx"),
+                "Daily Liq (₹ Cr)": st.column_config.NumberColumn("Daily Liq (₹ Cr)", format="₹%.2f"),
+                "Max Alloc (%)": st.column_config.NumberColumn("Max Alloc (%)", format="%.2f%%"),
+            },
+        )
+
+        # 4. Interactive Visual Inspector (2-Pill Inline Toggle)
+        st.markdown('<p class="section-kicker" style="margin-top:24px">Visual Risk &amp; Technical Inspector</p>', unsafe_allow_html=True)
+        chart_mode = st.segmented_control(
+            "Inspector chart",
+            options=[
+                ":material/candlestick_chart: Pattern & Risk Candlestick",
+                ":material/scatter_plot: All-Cap Risk Frontier",
+            ],
+            key="opportunity_chart_mode",
+            selection_mode="single",
+            label_visibility="collapsed",
+        )
+        if not chart_mode:
+            chart_mode = ":material/candlestick_chart: Pattern & Risk Candlestick"
+
+        if chart_mode == ":material/scatter_plot: All-Cap Risk Frontier":
+            frontier_fig = go.Figure()
+            frontier_fig.add_shape(
+                type="rect",
+                x0=0.0,
+                x1=45.0,
+                y0=65.0,
+                y1=100.0,
+                fillcolor="rgba(16, 185, 129, 0.11)",
+                line={"width": 1, "color": "rgba(16, 185, 129, 0.35)", "dash": "dot"},
+                layer="below",
+            )
+            frontier_fig.add_annotation(
+                x=22.5,
+                y=97.0,
+                text="High-Conviction, Controlled-Downside Sweet Spot",
+                showarrow=False,
+                font={"size": 10.5, "color": "#6EE7B7", "family": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif"},
+            )
+            tier_colors = {
+                "Large Cap": "#10B981",
+                "Mid Cap": "#38BDF8",
+                "Small Cap": "#F59E0B",
+            }
+            frontier_df = results.copy()
+            if "Cap Tier" not in frontier_df.columns:
+                frontier_df["Cap Tier"] = "Large Cap"
+            if "Downside Risk Score" not in frontier_df.columns:
+                frontier_df["Downside Risk Score"] = 50.0
+
+            for tier_name in ("Large Cap", "Mid Cap", "Small Cap"):
+                t_df = frontier_df.loc[frontier_df["Cap Tier"] == tier_name]
+                if t_df.empty:
+                    continue
+                rr_series = pd.to_numeric(t_df["R:R"], errors="coerce").fillna(1.0)
+                bubble_sizes = np.clip(10.0 + rr_series * 8.0, 12.0, 38.0)
+                hover_texts = []
+                for _, frow in t_df.iterrows():
+                    mkt_cap_v = _safe_float_cell(frow, "Mkt Cap (₹ Cr)")
+                    cap_txt = f"₹{mkt_cap_v:,.0f} Cr" if np.isfinite(mkt_cap_v) else "N/A"
+                    hover_texts.append(
+                        f"<b>{frow['Ticker']}</b> ({tier_name} · {cap_txt})<br>"
+                        f"Match Score: {float(frow['Match Score']):.1f} / 100<br>"
+                        f"Downside Risk: {_safe_float_cell(frow, 'Downside Risk Score', 50.0):.1f} / 100 ({frow.get('Downside Risk Tier', 'Moderate')})<br>"
+                        f"1Y Max DD: {_safe_float_cell(frow, '1Y Max DD (%)', 0.0):.1f}% · 95% CVaR: -{_safe_float_cell(frow, '95% Mo. CVaR (%)', 0.0):.1f}%<br>"
+                        f"Downside Beta: {_safe_float_cell(frow, 'Downside Beta', 1.0):.2f}x · R:R: {_safe_float_cell(frow, 'R:R', 0.0):.2f}x<br>"
+                        f"Suggested Max Alloc: {_safe_float_cell(frow, 'Max Alloc (%)', 0.0):.1f}%"
+                    )
+
+                frontier_fig.add_trace(
+                    go.Scatter(
+                        x=pd.to_numeric(t_df["Downside Risk Score"], errors="coerce").fillna(50.0),
+                        y=pd.to_numeric(t_df["Match Score"], errors="coerce").fillna(50.0),
+                        mode="markers+text",
+                        name=tier_name,
+                        text=t_df["Ticker"].astype(str).str.replace(".NS", "", regex=False),
+                        textposition="top center",
+                        textfont={"size": 10, "color": "#E5E7EB"},
+                        marker={
+                            "size": bubble_sizes,
+                            "color": tier_colors.get(tier_name, "#9CA3AF"),
+                            "opacity": 0.85,
+                            "line": {"width": 1.5, "color": "#0B0F19"},
+                        },
+                        customdata=hover_texts,
+                        hovertemplate="%{customdata}<extra></extra>",
+                    )
+                )
+
+            frontier_fig.add_vline(x=45, line_dash="dash", line_color="rgba(156,163,175,0.35)")
+            frontier_fig.add_hline(y=65, line_dash="dash", line_color="rgba(156,163,175,0.35)")
+            frontier_fig.update_layout(
+                title="All-Cap Opportunity vs. Downside Risk Frontier (Bubble Size = R:R)",
+                xaxis={"title": "Downside Risk Score (0–100, Lower is Safer)", "range": [0, 100]},
+                yaxis={"title": "Opportunity Match Score (0–100, Higher is Stronger)", "range": [0, 100]},
+                height=500,
+            )
+            apply_modern_plotly_theme(frontier_fig)
+            frontier_fig.update_layout(hovermode="closest")
+            st.plotly_chart(
+                frontier_fig,
+                width="stretch",
+                config=PLOTLY_CONFIG,
+                alt="Scatter frontier plotting downside risk score against opportunity match score across cap tiers",
+            )
+            return
+
+        ticker_options = results["Ticker"].tolist()
+        if st.session_state.get("opportunity_selected_ticker") not in ticker_options:
+            st.session_state["opportunity_selected_ticker"] = ticker_options[0]
+        selected_ticker = st.selectbox(
+            "Select opportunity",
+            options=ticker_options,
+            key="opportunity_selected_ticker",
+        )
+        if selected_ticker not in ticker_options:
+            selected_ticker = ticker_options[0]
+        selected = results.loc[results["Ticker"] == selected_ticker].iloc[0]
+
+        data = load_batch_ohlcv([selected_ticker])
+        frame = data.get(selected_ticker, pd.DataFrame())
+        if not has_valid_candlestick_columns(frame):
+            st.warning("Candlestick data is unavailable for the selected stock.")
+            return
+
+        fig = go.Figure()
+        fig.add_trace(go.Candlestick(
+            x=frame.index,
+            open=frame["Open"],
+            high=frame["High"],
+            low=frame["Low"],
+            close=frame["Close"],
+            name=selected_ticker,
+            increasing_line_color="#10B981",
+            decreasing_line_color="#F43F5E",
+        ))
+
+        geometry = selected.get("overlay_geometry") or {}
+        if isinstance(geometry, dict):
+            pivot_points = geometry.get("pivot_points") or []
+            if pivot_points:
+                pivot_x = [frame.index[min(int(point["index"]), len(frame) - 1)] for point in pivot_points]
+                pivot_y = [float(point["price"]) for point in pivot_points]
+                fig.add_trace(go.Scatter(
+                    x=pivot_x,
+                    y=pivot_y,
+                    mode="markers",
+                    name="Pivot",
+                    marker={"size": 7, "symbol": "circle-open", "color": "#F59E0B"},
+                ))
+
+            resistance = geometry.get("resistance_line", {}).get("price")
+            support = geometry.get("support_line", {}).get("price")
+            if resistance is not None:
+                resistance = float(resistance)
+                fig.add_hline(y=resistance, line_dash="dot", line_color="#22D3EE", annotation_text=f"Resistance {format_inr(resistance, compact=False)}")
+            if support is not None:
+                support = float(support)
+                fig.add_hline(y=support, line_dash="dot", line_color="#A78BFA", annotation_text=f"Support {format_inr(support, compact=False)}")
+
+        entry = float(selected["Entry (₹)"])
+        stop = float(selected["Stop Loss (₹)"])
+        target = float(selected["Target (₹)"])
+        stop_pct = ((stop - entry) / entry * 100.0) if entry > 0 else 0.0
+        target_pct = ((target - entry) / entry * 100.0) if entry > 0 else 0.0
+
+        fig.add_hline(y=entry, line_dash="dash", line_color="#F9FAFB", annotation_text=f"Entry {format_inr(entry, compact=False)}")
+        fig.add_hline(y=stop, line_dash="dash", line_color="#F43F5E", annotation_text=f"Stop {format_inr(stop, compact=False)} ({stop_pct:+.1f}%)")
+        fig.add_hline(y=target, line_dash="dash", line_color="#10B981", annotation_text=f"Target {format_inr(target, compact=False)} ({target_pct:+.1f}%)")
+
+        cap_label = str(selected.get("Cap Tier") or "NSE Equity")
+        fig.update_layout(
+            title=f"{selected_ticker} · {cap_label} · {selected['Detected Pattern']}",
+            height=500,
+            xaxis_rangeslider_visible=False,
+            yaxis_title="Price (₹)",
+        )
+        st.plotly_chart(
+            apply_modern_plotly_theme(fig),
+            width="stretch",
+            config=PLOTLY_CONFIG,
+            alt=f"Candlestick pattern and trade geometry chart for {selected_ticker}",
+        )
+
+        # Downside Risk X-Ray Card underneath Candlestick
+        d_risk_score = _safe_float_cell(selected, "Downside Risk Score", 50.0)
+        d_risk_tier = str(selected.get("Downside Risk Tier") or "Moderate Risk")
+        d_risk_color = _risk_tier_color(d_risk_tier)
+        max_dd = _safe_float_cell(selected, "1Y Max DD (%)", 0.0)
+        d_beta = _safe_float_cell(selected, "Downside Beta", 1.0)
+        var_95 = _safe_float_cell(selected, "95% Mo. VaR (%)", 0.0)
+        cvar_95 = _safe_float_cell(selected, "95% Mo. CVaR (%)", 0.0)
+        sortino = _safe_float_cell(selected, "Sortino", 0.0)
+        turnover_cr = _safe_float_cell(selected, "Daily Liq (₹ Cr)", 0.0)
+        max_pos_pct = _safe_float_cell(selected, "Max Alloc (%)", 0.0)
+        liq_caution = bool(selected.get("Liquidity Caution", turnover_cr < 10.0))
+        liq_badge = (
+            '<span style="margin-left:6px;padding:1px 6px;border-radius:999px;background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.45);color:#FCD34D;font-size:0.64rem;font-weight:700">LIQUIDITY CAUTION</span>'
+            if liq_caution and turnover_cr > 0
+            else ""
+        )
+
+        st.markdown(
+            f"""
+            <div class="glass-card" style="min-height:auto;margin-top:8px;margin-bottom:14px">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+                <div style="display:inline-flex;align-items:center;gap:8px">
+                  <span class="qs-icon-badge rose">{render_icon("shield_alert", size=15, color=d_risk_color)}</span>
+                  <span style="font-size:0.86rem;font-weight:700;color:#F9FAFB">Downside Risk X-Ray · {html.escape(selected_ticker)}</span>
+                </div>
+                <span class="tabular-nums" style="font-size:0.78rem;font-weight:700;color:{d_risk_color}">{html.escape(d_risk_tier)} · Score {d_risk_score:.1f} / 100</span>
+              </div>
+              <div style="display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px">
+                <div>
+                  <span class="mini-label">1Y Max Drawdown</span>
+                  <span class="mini-value tabular-nums" style="color:#FDA4AF">-{max_dd:.2f}%</span>
+                </div>
+                <div>
+                  <span class="mini-label">Downside Beta (Nifty)</span>
+                  <span class="mini-value tabular-nums" style="color:#E5E7EB">{d_beta:.2f}x</span>
+                </div>
+                <div>
+                  <span class="mini-label">95% Mo. VaR / CVaR</span>
+                  <span class="mini-value tabular-nums" style="color:#FCD34D">-{var_95:.1f}% / -{cvar_95:.1f}%</span>
+                </div>
+                <div>
+                  <span class="mini-label">Sortino Ratio</span>
+                  <span class="mini-value tabular-nums" style="color:#34D399">{sortino:.2f}</span>
+                </div>
+                <div>
+                  <span class="mini-label">Daily Turnover</span>
+                  <span class="mini-value tabular-nums" style="color:#E5E7EB">₹{turnover_cr:,.2f} Cr{liq_badge}</span>
+                </div>
+                <div>
+                  <span class="mini-label">Suggested Max Pos ({html.escape(cap_label)})</span>
+                  <span class="mini-value tabular-nums" style="color:#38BDF8">{max_pos_pct:.2f}%</span>
+                </div>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        detail_col1, detail_col2 = st.columns(2)
+        with detail_col1:
+            st.caption("Fundamental strengths")
+            for strength in selected.get("fundamental_strengths", []):
+                st.markdown(f"- {html.escape(str(strength))}")
+        with detail_col2:
+            st.caption("Technical rules")
+            for rule in selected.get("technical_rules", []):
+                st.markdown(f"- {html.escape(str(rule))}")
+    finally:
+        st.markdown('</div>', unsafe_allow_html=True)
+
+
+@st.fragment
+def _render_stocks_workspace() -> None:
+    stocks_sub_view = st.segmented_control(
+        "Stocks view",
+        options=["Deep-Dive & Watchlist", "Opportunity Finder"],
+        default="Deep-Dive & Watchlist",
+        key="stocks_sub_view_toggle",
+        selection_mode="single",
+        width="content",
+    )
+    if stocks_sub_view == "Opportunity Finder":
+        _render_stock_opportunity_finder()
+    else:
+        _render_stock_screener()
+
+
 def _dashboard_fragment() -> None:
     with st.sidebar:
         st.markdown('<p class="section-kicker">Portfolio lens</p>', unsafe_allow_html=True)
@@ -4788,7 +5587,7 @@ def _dashboard_fragment() -> None:
         elif active_workspace == NAV_WORKSPACES[2]:
             _render_regulatory_workspace(peer_pool, rated, _current_weights(), float(st.session_state["risk_free_rate"]) / 100)
         elif active_workspace == NAV_WORKSPACES[3]:
-            _render_stock_screener()
+            _render_stocks_workspace()
         elif active_workspace == NAV_WORKSPACES[4]:
             _render_metals_workspace(peer_pool, rated, histories, float(st.session_state["risk_free_rate"]) / 100)
         elif active_workspace == NAV_WORKSPACES[5]:

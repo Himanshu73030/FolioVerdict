@@ -76,3 +76,25 @@ def test_evaluators_with_empty_data():
 
     long = evaluate_long_term(empty_df, {}, "TEST.NS")
     assert 0.0 <= long["score"] <= 100.0
+
+
+def test_daily_evaluators_ignore_trailing_nan_ohlc():
+    dates = pd.date_range("2025-01-01", periods=120, freq="B")
+    close = pd.Series(np.linspace(100, 130, len(dates)), index=dates)
+    frame = pd.DataFrame(
+        {
+            "Open": close * 0.99,
+            "High": close * 1.01,
+            "Low": close * 0.98,
+            "Close": close,
+            "Volume": np.full(len(dates), 1000.0),
+        },
+        index=dates,
+    )
+    frame.loc[frame.index[-1], ["Open", "High", "Low", "Close"]] = np.nan
+
+    short = evaluate_short_term(frame)
+    long = evaluate_long_term(frame, {}, "TEST.NS")
+
+    assert np.isfinite(short["score"])
+    assert np.isfinite(long["score"])
