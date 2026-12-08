@@ -1,4 +1,4 @@
-"""Comprehensive integration tests for QuantStar engines."""
+"""Comprehensive integration tests for FolioVerdict engines."""
 
 import numpy as np
 import pandas as pd
