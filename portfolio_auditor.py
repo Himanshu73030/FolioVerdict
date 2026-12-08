@@ -1,4 +1,4 @@
-"""Institutional Multi-Broker Portfolio Auditor, Live Rater & Restructuring Engine for QuantStar.
+"""Institutional Multi-Broker Portfolio Auditor, Live Rater & Restructuring Engine for FolioVerdict.
 
 Parses Excel (.xlsx/.xls) and CSV exports from Zerodha (Console, Kite, Coin) and Groww (Stocks, Mutual Funds),
 rates holdings across asset classes in parallel, diagnoses concentration and tail-risk telemetry,
@@ -1221,7 +1221,7 @@ def generate_restructure_plan(
                 "verdict": "EXIT / REPLACE",
                 "delta_inr": -cur_val,
                 "action_amount": cur_val,
-                "rationale": f"Sub-par QuantStar rating ({score:.1f}/100). Reallocate capital to higher alpha core asset.",
+                "rationale": f"Sub-par FolioVerdict rating ({score:.1f}/100). Reallocate capital to higher alpha core asset.",
                 "replacement_target": rep,
                 "tax_impact": tax_note,
                 "priority": 1,

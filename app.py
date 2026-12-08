@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 
-st.set_page_config(page_title="QuantStar Institutional Quant Engine", page_icon=":material/candlestick_chart:", layout="wide")
+st.set_page_config(page_title="FolioVerdict · Institutional Financial Verdict Platform", page_icon=":material/candlestick_chart:", layout="wide")
 
 from icons import render_icon, render_star_svgs
 from data_fetcher import (
@@ -181,18 +181,29 @@ def _inject_styles() -> None:
         """
         <style>
         :root {
-            --ink: #f9fafb;
+            color-scheme: dark;
+            --ink: #f3f4f6;
+            --ink-secondary: #d1d5db;
             --muted: #9ca3af;
-            --surface: rgba(17, 24, 39, 0.92);
-            --surface-card: #111827;
-            --surface-elevated: #1f2937;
+            --bg-obsidian: #090b0f;
+            --bg-sidebar: #0c0f15;
+            --surface: rgba(17, 20, 27, 0.94);
+            --surface-card: #11141b;
+            --surface-elevated: #171b24;
             --line: rgba(255, 255, 255, 0.08);
             --line-strong: rgba(255, 255, 255, 0.16);
-            --brand-emerald: #10b981;
-            --brand-cyan: #22d3ee;
-            --brand-amber: #f59e0b;
-            --brand-rose: #f43f5e;
+            --line-gold: rgba(212, 168, 83, 0.28);
+            --brand-gold: #d4a853;
+            --brand-gold-bright: #e6c378;
+            --brand-gold-dim: rgba(212, 168, 83, 0.14);
+            --brand-emerald: #34d399;
+            --brand-blue: #60a5fa;
+            --brand-amber: #fbbf24;
+            --brand-rose: #fb7185;
             --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        html {
+            color-scheme: dark;
         }
         html, body, [class*="css"], [data-testid="stMarkdownContainer"] {
             font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -215,8 +226,8 @@ def _inject_styles() -> None:
             padding-right: 2rem !important;
             max-width: 100% !important;
         }
-        [data-testid="stAppViewContainer"] { background: #0b0f19; }
-        [data-testid="stSidebar"] { background: #0e1420; border-right: 1px solid var(--line); }
+        [data-testid="stAppViewContainer"] { background: #090b0f; }
+        [data-testid="stSidebar"] { background: #0c0f15; border-right: 1px solid rgba(255, 255, 255, 0.07); }
         section[data-testid="stSidebar"][data-collapsed="false"],
         section[data-testid="stSidebar"][aria-expanded="true"] {
             width: 305px !important;
@@ -277,7 +288,7 @@ def _inject_styles() -> None:
         }
 
         /* --- True Edge-to-Edge Sticky Command Navbar --- */
-        .st-key-qs_top_header {
+        .st-key-fv_top_header {
             position: sticky !important;
             top: 0 !important;
             z-index: 999 !important;
@@ -289,37 +300,37 @@ def _inject_styles() -> None:
             margin: 0 -2rem 1.25rem -2rem !important;
             width: calc(100% + 4rem) !important;
             padding: 0.45rem 1rem 0.45rem 3.25rem !important;
-            background: rgba(11, 15, 25, 0.98) !important;
+            background: rgba(9, 11, 15, 0.96) !important;
             backdrop-filter: blur(12px);
             -webkit-backdrop-filter: blur(12px);
             border: none !important;
             border-radius: 0 !important;
-            border-bottom: 1px solid rgba(255, 255, 255, 0.09) !important;
-            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35) !important;
+            border-bottom: 1px solid rgba(212, 168, 83, 0.18) !important;
+            box-shadow: 0 6px 24px rgba(0, 0, 0, 0.48) !important;
         }
         /* Reclaim left padding when sidebar is open (data-collapsed="false" in Streamlit 1.66+) */
-        [data-testid="stAppViewContainer"]:has([data-testid="stSidebar"][data-collapsed="false"]) .st-key-qs_top_header,
-        [data-testid="stAppViewContainer"]:has(section[data-testid="stSidebar"][aria-expanded="true"]) .st-key-qs_top_header {
+        [data-testid="stAppViewContainer"]:has([data-testid="stSidebar"][data-collapsed="false"]) .st-key-fv_top_header,
+        [data-testid="stAppViewContainer"]:has(section[data-testid="stSidebar"][aria-expanded="true"]) .st-key-fv_top_header {
             padding-left: 0.85rem !important;
             padding-right: 0.85rem !important;
         }
         /* Outer 3-Zone Flex Bar: Auto | 1fr (bounded/scrollable) | Auto */
-        .st-key-qs_top_header [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(3)) {
+        .st-key-fv_top_header [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"]:nth-child(3)) {
             display: flex !important;
             flex-wrap: nowrap !important;
             align-items: center !important;
             gap: 0.5rem !important;
             width: 100% !important;
         }
-        .st-key-qs_top_header [data-testid="stColumn"] {
+        .st-key-fv_top_header [data-testid="stColumn"] {
             display: flex !important;
             align-items: center !important;
         }
-        .st-key-qs_top_header [data-testid="stColumn"] > div,
-        .st-key-qs_top_header [data-testid="stColumn"] [data-testid="stVerticalBlock"],
-        .st-key-qs_top_header [data-testid="stColumn"] [data-testid="stElementContainer"],
-        .st-key-qs_top_header [data-testid="stMarkdown"],
-        .st-key-qs_top_header [data-testid="stMarkdownContainer"] {
+        .st-key-fv_top_header [data-testid="stColumn"] > div,
+        .st-key-fv_top_header [data-testid="stColumn"] [data-testid="stVerticalBlock"],
+        .st-key-fv_top_header [data-testid="stColumn"] [data-testid="stElementContainer"],
+        .st-key-fv_top_header [data-testid="stMarkdown"],
+        .st-key-fv_top_header [data-testid="stMarkdownContainer"] {
             display: flex !important;
             align-items: center !important;
             margin-top: 0 !important;
@@ -328,46 +339,47 @@ def _inject_styles() -> None:
             padding-bottom: 0 !important;
             gap: 0 !important;
         }
-        .st-key-qs_top_header [data-testid="stMarkdownContainer"] p {
+        .st-key-fv_top_header [data-testid="stMarkdownContainer"] p {
             margin: 0 !important;
             line-height: 1 !important;
         }
-        .st-key-qs_top_header [data-testid="stWidgetLabel"] {
+        .st-key-fv_top_header [data-testid="stWidgetLabel"] {
             display: none !important;
         }
-        .st-key-qs_top_header svg {
+        .st-key-fv_top_header svg {
             display: block !important;
         }
-        .qs-live-dot {
-            box-shadow: 0 0 8px #10B981;
-            animation: qsPulse 2s infinite ease-in-out;
+        .fv-live-dot {
+            box-shadow: 0 0 6px rgba(52, 211, 153, 0.55);
+            animation: fvPulse 2.4s infinite ease-in-out;
+            will-change: transform, opacity;
         }
         /* Zone 1: Brand Lockup — never shrink or get overlapped */
-        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1) {
+        .st-key-fv_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(1) {
             flex: 0 0 auto !important;
             width: auto !important;
             min-width: max-content !important;
             max-width: max-content !important;
         }
         /* Zone 2: Center Pill Rail — left-anchored fallback with margin-inline:auto safe centering */
-        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
+        .st-key-fv_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) {
             flex: 1 1 0% !important;
             width: auto !important;
             min-width: 0 !important;
             overflow: hidden !important;
             justify-content: flex-start !important;
         }
-        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) > div,
-        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) [data-testid="stVerticalBlock"],
-        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) [data-testid="stElementContainer"] {
+        .st-key-fv_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) > div,
+        .st-key-fv_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) [data-testid="stVerticalBlock"],
+        .st-key-fv_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(2) [data-testid="stElementContainer"] {
             width: 100% !important;
             max-width: 100% !important;
             min-width: 0 !important;
             justify-content: flex-start !important;
             overflow: hidden !important;
         }
-        .st-key-qs_top_header [data-testid="stButtonGroup"],
-        .st-key-qs_top_header [data-testid="stSegmentedControl"] {
+        .st-key-fv_top_header [data-testid="stButtonGroup"],
+        .st-key-fv_top_header [data-testid="stSegmentedControl"] {
             display: flex !important;
             justify-content: flex-start !important;
             align-items: center !important;
@@ -378,9 +390,9 @@ def _inject_styles() -> None:
             margin-right: auto !important;
             overflow: hidden !important;
         }
-        .st-key-qs_top_header [data-testid="stButtonGroup"] > div:not([data-testid="stWidgetLabel"]),
-        .st-key-qs_top_header [data-testid="stButtonGroup"] [role="radiogroup"],
-        .st-key-qs_top_header [data-baseweb="button-group"] {
+        .st-key-fv_top_header [data-testid="stButtonGroup"] > div:not([data-testid="stWidgetLabel"]),
+        .st-key-fv_top_header [data-testid="stButtonGroup"] [role="radiogroup"],
+        .st-key-fv_top_header [data-baseweb="button-group"] {
             display: flex !important;
             flex-wrap: nowrap !important;
             align-items: center !important;
@@ -401,14 +413,14 @@ def _inject_styles() -> None:
             -webkit-mask-image: none !important;
             mask-image: none !important;
         }
-        .st-key-qs_top_header [data-testid="stButtonGroup"]::-webkit-scrollbar,
-        .st-key-qs_top_header [data-testid="stButtonGroup"] > div::-webkit-scrollbar,
-        .st-key-qs_top_header [data-testid="stButtonGroup"] [role="radiogroup"]::-webkit-scrollbar,
-        .st-key-qs_top_header [data-baseweb="button-group"]::-webkit-scrollbar {
+        .st-key-fv_top_header [data-testid="stButtonGroup"]::-webkit-scrollbar,
+        .st-key-fv_top_header [data-testid="stButtonGroup"] > div::-webkit-scrollbar,
+        .st-key-fv_top_header [data-testid="stButtonGroup"] [role="radiogroup"]::-webkit-scrollbar,
+        .st-key-fv_top_header [data-baseweb="button-group"]::-webkit-scrollbar {
             display: none !important;
         }
-        .st-key-qs_top_header [data-testid="stButtonGroup"] button,
-        .st-key-qs_top_header [data-baseweb="button-group"] button {
+        .st-key-fv_top_header [data-testid="stButtonGroup"] button,
+        .st-key-fv_top_header [data-baseweb="button-group"] button {
             padding: 0.25rem 0.48rem !important;
             min-height: 34px !important;
             height: 34px !important;
@@ -416,31 +428,31 @@ def _inject_styles() -> None:
             gap: 0.25rem !important;
             white-space: nowrap !important;
             display: inline-flex !important;
-           align-items: center !important;
+            align-items: center !important;
             justify-content: center !important;
             flex-shrink: 0 !important;
             min-width: auto !important;
         }
-        .st-key-qs_top_header [data-testid="stButtonGroup"] button p,
-        .st-key-qs_top_header [data-baseweb="button-group"] button p {
+        .st-key-fv_top_header [data-testid="stButtonGroup"] button p,
+        .st-key-fv_top_header [data-baseweb="button-group"] button p {
             font-size: 12px !important;
             margin: 0 !important;
             line-height: 1 !important;
         }
-        .st-key-qs_top_header [data-testid="stButtonGroup"] button [data-testid="stIconMaterial"],
-        .st-key-qs_top_header [data-testid="stButtonGroup"] button span[translate="no"],
-        .st-key-qs_top_header [data-baseweb="button-group"] button span[translate="no"] {
+        .st-key-fv_top_header [data-testid="stButtonGroup"] button [data-testid="stIconMaterial"],
+        .st-key-fv_top_header [data-testid="stButtonGroup"] button span[translate="no"],
+        .st-key-fv_top_header [data-baseweb="button-group"] button span[translate="no"] {
             font-size: 15px !important;
         }
-        .st-key-qs_top_header [data-testid="stButtonGroup"] button[data-selected]:not([data-disabled]),
-        .st-key-qs_top_header [data-testid="stButtonGroup"] button[aria-checked="true"],
-        .st-key-qs_top_header [data-baseweb="button-group"] button[data-selected]:not([data-disabled]) {
-            background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), #1e293b) !important;
-            color: #34d399 !important;
-            border-color: #10b981 !important;
+        .st-key-fv_top_header [data-testid="stButtonGroup"] button[data-selected]:not([data-disabled]),
+        .st-key-fv_top_header [data-testid="stButtonGroup"] button[aria-checked="true"],
+        .st-key-fv_top_header [data-baseweb="button-group"] button[data-selected]:not([data-disabled]) {
+            background: linear-gradient(135deg, rgba(212, 168, 83, 0.22), #171b24) !important;
+            color: #e6c378 !important;
+            border-color: #d4a853 !important;
         }
         /* Zone 3: Right PDF & Refresh Actions — fixed natural width, pinned right */
-        .st-key-qs_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(3) {
+        .st-key-fv_top_header [data-testid="stHorizontalBlock"] > [data-testid="stColumn"]:nth-child(3) {
             flex: 0 0 auto !important;
             width: auto !important;
             min-width: max-content !important;
@@ -448,7 +460,7 @@ def _inject_styles() -> None:
             margin-left: auto !important;
             justify-content: flex-end !important;
         }
-        .st-key-qs_header_actions {
+        .st-key-fv_header_actions {
             display: flex !important;
             flex-wrap: nowrap !important;
             align-items: center !important;
@@ -457,44 +469,44 @@ def _inject_styles() -> None:
             width: auto !important;
             min-width: max-content !important;
         }
-        .st-key-qs_header_actions > [data-testid="stElementContainer"] {
+        .st-key-fv_header_actions > [data-testid="stElementContainer"] {
             flex: 0 0 auto !important;
             width: auto !important;
             min-width: max-content !important;
         }
-        .st-key-qs_top_header [data-testid="stButton"],
-        .st-key-qs_top_header [data-testid="stPopover"] {
+        .st-key-fv_top_header [data-testid="stButton"],
+        .st-key-fv_top_header [data-testid="stPopover"] {
             display: inline-flex !important;
             align-items: center !important;
             justify-content: flex-end !important;
             width: auto !important;
         }
-        .st-key-qs_top_header [data-testid="stButton"] button,
-        .st-key-qs_top_header [data-testid="stPopover"] button {
+        .st-key-fv_top_header [data-testid="stButton"] button,
+        .st-key-fv_top_header [data-testid="stPopover"] button {
             min-height: 34px !important;
             height: 34px !important;
             width: auto !important;
             min-width: 34px !important;
             padding: 0.25rem 0.45rem !important;
             border-radius: 9px !important;
-            background: rgba(17, 24, 39, 0.75) !important;
-            border: 1px solid rgba(255, 255, 255, 0.1) !important;
+            background: rgba(17, 20, 27, 0.85) !important;
+            border: 1px solid rgba(255, 255, 255, 0.10) !important;
             display: inline-flex !important;
             align-items: center !important;
             justify-content: center !important;
             white-space: nowrap !important;
         }
-        .st-key-qs_top_header [data-testid="stButton"] button:hover,
-        .st-key-qs_top_header [data-testid="stPopover"] button:hover {
-            border-color: rgba(16, 185, 129, 0.45) !important;
-            background: rgba(16, 185, 129, 0.12) !important;
+        .st-key-fv_top_header [data-testid="stButton"] button:hover,
+        .st-key-fv_top_header [data-testid="stPopover"] button:hover {
+            border-color: rgba(212, 168, 83, 0.50) !important;
+            background: rgba(212, 168, 83, 0.12) !important;
         }
         @media (max-width: 1180px) {
-            .st-key-qs_top_header .qs-brand-text {
+            .st-key-fv_top_header .fv-brand-text {
                 display: none !important;
             }
-            .st-key-qs_top_header [data-testid="stButtonGroup"] button,
-            .st-key-qs_top_header [data-baseweb="button-group"] button {
+            .st-key-fv_top_header [data-testid="stButtonGroup"] button,
+            .st-key-fv_top_header [data-baseweb="button-group"] button {
                 padding: 0.2rem 0.35rem !important;
             }
         }
@@ -533,9 +545,9 @@ def _inject_styles() -> None:
         section[data-testid="stSidebar"] [data-testid="stButtonGroup"] button[data-selected]:not([data-disabled]),
         section[data-testid="stSidebar"] [data-testid="stButtonGroup"] button[aria-checked="true"],
         section[data-testid="stSidebar"] [data-baseweb="button-group"] button[data-selected]:not([data-disabled]) {
-            background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), #1e293b) !important;
-            color: #34d399 !important;
-            border-color: #10b981 !important;
+            background: linear-gradient(135deg, rgba(212, 168, 83, 0.22), #171b24) !important;
+            color: #e6c378 !important;
+            border-color: #d4a853 !important;
             z-index: 2 !important;
         }
         section[data-testid="stSidebar"] [data-testid="stButtonGroup"] button div,
@@ -549,144 +561,122 @@ def _inject_styles() -> None:
             text-overflow: clip !important;
         }
 
-        /* --- 60fps GPU-Composited Keyframe Animations --- */
-        @keyframes qsViewEnter {
+        /* --- 60fps GPU-Composited Keyframe Animations (transform & opacity only) --- */
+        @keyframes fvViewEnter {
             0% { opacity: 0; transform: translateY(6px); }
             100% { opacity: 1; transform: translateY(0); }
         }
-        @keyframes qsCardRise {
+        @keyframes fvCardRise {
             0% { opacity: 0; transform: translateY(8px); }
             100% { opacity: 1; transform: translateY(0); }
         }
-        @keyframes qsScaleX {
+        @keyframes fvScaleX {
             0% { transform: scaleX(0); }
             100% { transform: scaleX(1); }
         }
-        @keyframes qsPulse {
+        @keyframes fvPulse {
             0%, 100% { transform: scale(1); opacity: 1; }
-            50% { transform: scale(1.25); opacity: 0.65; }
+            50% { transform: scale(1.22); opacity: 0.65; }
         }
-        @keyframes qsShimmer {
-            0% { background-position: -200% 0; }
-            100% { background-position: 200% 0; }
-        }
-
-        .qs-view-enter {
-            animation: qsViewEnter 220ms var(--ease-out-quint) both;
-            will-change: transform, opacity;
-        }
-        .qs-card-stagger-1 {
-            animation: qsCardRise 260ms var(--ease-out-quint) 0ms both;
-            will-change: transform, opacity;
-        }
-        .qs-card-stagger-2 {
-            animation: qsCardRise 260ms var(--ease-out-quint) 40ms both;
-            will-change: transform, opacity;
-        }
-        .qs-card-stagger-3 {
-            animation: qsCardRise 260ms var(--ease-out-quint) 80ms both;
-            will-change: transform, opacity;
-        }
-        .qs-card-stagger-4 {
-            animation: qsCardRise 260ms var(--ease-out-quint) 120ms both;
-            will-change: transform, opacity;
+        @keyframes fvSkeletonOpacity {
+            0%, 100% { opacity: 0.38; }
+            50% { opacity: 0.85; }
         }
 
-        /* --- Top Command Header --- */
-        .command-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 4px 0 12px;
-            border-bottom: 1px solid var(--line);
-            margin-bottom: 12px;
+        .fv-view-enter {
+            animation: fvViewEnter 220ms var(--ease-out-quint) both;
+            will-change: transform, opacity;
         }
-        .brand-cluster { display: flex; align-items: baseline; gap: 10px; }
-        .brand-title {
-            font-size: 1.6rem;
-            font-weight: 900;
-            letter-spacing: -0.03em;
-            background: linear-gradient(90deg, #34d399 0%, #22d3ee 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
+        .fv-card-stagger-1 {
+            animation: fvCardRise 260ms var(--ease-out-quint) 0ms both;
+            will-change: transform, opacity;
         }
-        .brand-badge {
-            font-size: 0.65rem;
-            font-weight: 800;
-            color: #9ca3af;
-            letter-spacing: 0.12em;
-            text-transform: uppercase;
+        .fv-card-stagger-2 {
+            animation: fvCardRise 260ms var(--ease-out-quint) 40ms both;
+            will-change: transform, opacity;
         }
+        .fv-card-stagger-3 {
+            animation: fvCardRise 260ms var(--ease-out-quint) 80ms both;
+            will-change: transform, opacity;
+        }
+        .fv-card-stagger-4 {
+            animation: fvCardRise 260ms var(--ease-out-quint) 120ms both;
+            will-change: transform, opacity;
+        }
+
+        /* --- Editorial Workspace Header & Typographic Scale --- */
         .status-pill {
             display: inline-flex;
             align-items: center;
-            gap: 8px;
-            border: 1px solid rgba(16, 185, 129, 0.28);
-            background: rgba(16, 185, 129, 0.09);
+            gap: 6px;
+            border: 1px solid rgba(212, 168, 83, 0.30);
+            background: rgba(212, 168, 83, 0.10);
             border-radius: 999px;
-            padding: 4px 12px;
-            color: #a7f3d0;
+            padding: 3px 10px;
+            color: #e6c378;
             font-size: 0.72rem;
             font-weight: 700;
         }
-        .status-dot {
-            display: inline-block;
-            color: #34d399;
-            text-shadow: 0 0 10px rgba(52, 211, 153, 0.8);
-            animation: qsPulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-            transform-origin: center;
-            will-change: transform, opacity;
-        }
-
-        /* --- 4-Level Typographic Scale & 8px Rhythm --- */
         .workspace-header {
+            position: relative;
             display: flex;
             align-items: center;
             justify-content: space-between;
             padding: 6px 0 14px;
-            margin-bottom: 16px;
+            margin-bottom: 18px;
             border-bottom: 1px solid var(--line);
         }
+        .workspace-header::after {
+            content: "";
+            position: absolute;
+            left: 0;
+            bottom: -1px;
+            width: 52px;
+            height: 2px;
+            background: #d4a853;
+        }
         .workspace-title {
-            font-size: 1.35rem; /* 22px-24px */
+            font-size: 1.4rem;
             font-weight: 700;
-            letter-spacing: -0.02em;
-            color: #f9fafb;
+            letter-spacing: -0.025em;
+            color: #f3f4f6;
             margin: 0;
-            line-height: 1.25;
+            line-height: 1.24;
         }
         .workspace-subtitle {
-            font-size: 0.8125rem; /* ~13px */
+            font-size: 0.825rem;
             font-weight: 500;
             color: #9ca3af;
             margin: 4px 0 0;
-            line-height: 1.4;
+            line-height: 1.45;
+            max-width: 78ch;
         }
-        .section-header-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin: 24px 0 12px;
+        .section-title {
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: #d1d5db;
+            margin: 10px 0 6px;
+            letter-spacing: -0.01em;
         }
         .section-title-clean {
-            font-size: 1rem; /* 16px */
+            font-size: 1rem;
             font-weight: 600;
             color: #e5e7eb;
             margin: 0;
             letter-spacing: -0.01em;
         }
         .section-kicker {
-            color: #6ee7b7;
+            color: #d4a853;
             font-size: 0.68rem;
-            font-weight: 800;
-            letter-spacing: 0.1em;
+            font-weight: 700;
+            letter-spacing: 0.10em;
             text-transform: uppercase;
             margin: 0 0 8px;
         }
 
         /* --- Interactive Navigation Pills --- */
         div[data-testid="stSegmentedControl"] [data-baseweb="button-group"] {
-            background: rgba(17, 24, 39, 0.7);
+            background: rgba(17, 20, 27, 0.85);
             border: 1px solid var(--line);
             border-radius: 999px;
             padding: 3px;
@@ -714,7 +704,7 @@ def _inject_styles() -> None:
             will-change: transform;
         }
         div[data-testid="stSegmentedControl"] button:hover {
-            color: #f9fafb !important;
+            color: #f3f4f6 !important;
             transform: translateY(-1px);
         }
         div[data-testid="stSegmentedControl"] button:active {
@@ -722,9 +712,9 @@ def _inject_styles() -> None:
         }
         div[data-testid="stSegmentedControl"] button[aria-checked="true"],
         div[data-testid="stSegmentedControl"] button[data-checked="true"] {
-            background: linear-gradient(135deg, rgba(16, 185, 129, 0.22), #1e293b) !important;
-            color: #34d399 !important;
-            border: 1px solid #10b981 !important;
+            background: linear-gradient(135deg, rgba(212, 168, 83, 0.22), #171b24) !important;
+            color: #e6c378 !important;
+            border: 1px solid #d4a853 !important;
         }
 
         /* --- Native Material Icon Styling --- */
@@ -742,52 +732,56 @@ def _inject_styles() -> None:
         div[data-testid="stSegmentedControl"] button[data-checked="true"] span[data-testid="stIconMaterial"],
         div[data-testid="stSegmentedControl"] button[data-checked="true"] [class*="material-symbols"] {
             opacity: 1.0;
-            color: #10b981 !important;
+            color: #d4a853 !important;
         }
 
         /* --- Institutional SVG Icon Badges --- */
-        .qs-icon {
+        .fv-icon, .qs-icon {
             display: inline-flex;
             align-items: center;
             justify-content: center;
             vertical-align: middle;
             line-height: 1;
         }
-        .qs-icon-badge {
+        .fv-icon-badge {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            background: rgba(16, 185, 129, 0.12);
-            border: 1px solid rgba(16, 185, 129, 0.25);
+            background: rgba(212, 168, 83, 0.12);
+            border: 1px solid rgba(212, 168, 83, 0.28);
             border-radius: 8px;
             padding: 5px;
             line-height: 1;
             vertical-align: middle;
         }
-        .qs-icon-badge.cyan {
-            background: rgba(34, 211, 238, 0.12);
-            border-color: rgba(34, 211, 238, 0.25);
+        .fv-icon-badge.emerald {
+            background: rgba(52, 211, 153, 0.12);
+            border-color: rgba(52, 211, 153, 0.26);
         }
-        .qs-icon-badge.amber {
-            background: rgba(245, 158, 11, 0.12);
-            border-color: rgba(245, 158, 11, 0.25);
+        .fv-icon-badge.blue {
+            background: rgba(96, 165, 250, 0.12);
+            border-color: rgba(96, 165, 250, 0.26);
         }
-        .qs-icon-badge.rose {
-            background: rgba(244, 63, 94, 0.12);
-            border-color: rgba(244, 63, 94, 0.25);
+        .fv-icon-badge.amber {
+            background: rgba(212, 168, 83, 0.14);
+            border-color: rgba(212, 168, 83, 0.30);
         }
-        .qs-icon-badge.slate {
-            background: rgba(148, 163, 184, 0.10);
-            border-color: rgba(148, 163, 184, 0.20);
+        .fv-icon-badge.rose {
+            background: rgba(251, 113, 133, 0.12);
+            border-color: rgba(251, 113, 133, 0.26);
         }
-        .qs-star-group {
+        .fv-icon-badge.slate {
+            background: rgba(156, 163, 175, 0.10);
+            border-color: rgba(156, 163, 175, 0.20);
+        }
+        .fv-star-group, .qs-star-group {
             display: inline-flex;
             align-items: center;
             gap: 2px;
             vertical-align: middle;
         }
 
-        /* --- Tactile Cards & Micro-Interactions --- */
+        /* --- Tactile Obsidian Cards & Micro-Interactions --- */
         .glass-card {
             height: 100%;
             min-height: 200px;
@@ -795,24 +789,28 @@ def _inject_styles() -> None:
             border-radius: 12px;
             border: 1px solid var(--line);
             background: var(--surface);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
             transition: transform 180ms var(--ease-out-quint), border-color 180ms ease, box-shadow 180ms ease;
             will-change: transform;
         }
         .glass-card:hover {
             transform: translateY(-2px);
-            border-color: rgba(16, 185, 129, 0.45);
-            box-shadow: 0 6px 20px -4px rgba(16, 185, 129, 0.12);
+            border-color: rgba(212, 168, 83, 0.42);
+            box-shadow: 0 10px 26px -8px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(212, 168, 83, 0.12);
         }
-        .podium-card.rank-1 { border-top: 2px solid #fbbf24; }
+        .podium-card.rank-1 {
+            border-top: 2px solid #d4a853;
+            background: linear-gradient(180deg, rgba(212, 168, 83, 0.06) 0%, rgba(17, 20, 27, 0.96) 48%);
+        }
         .podium-card.rank-2 { border-top: 2px solid #cbd5e1; }
-        .podium-card.rank-3 { border-top: 2px solid #c08457; }
+        .podium-card.rank-3 { border-top: 2px solid #b87333; }
         .podium-top { display: flex; align-items: center; justify-content: space-between; }
-        .rank-medal { color: #fbbf24; font-size: 0.72rem; font-weight: 800; }
+        .rank-medal { color: #d4a853; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.04em; }
         .star-badge {
             border-radius: 999px;
             padding: 3px 8px;
-            color: #422006;
-            background: linear-gradient(110deg, #f59e0b, #fbbf24);
+            color: #090b0f;
+            background: linear-gradient(110deg, #d4a853, #e6c378);
             font-size: 0.75rem;
             font-weight: 800;
         }
@@ -825,7 +823,7 @@ def _inject_styles() -> None:
             line-height: 1.35;
         }
         .score-line { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 4px; }
-        .score-value { color: #f9fafb; font-size: 1.8rem; font-weight: 800; line-height: 1; }
+        .score-value { color: #f3f4f6; font-size: 1.8rem; font-weight: 800; line-height: 1; }
         .score-max { color: #9ca3af; font-size: 0.8rem; font-weight: 600; }
         .score-bar-track {
             height: 4px;
@@ -837,9 +835,9 @@ def _inject_styles() -> None:
         .score-bar-fill {
             height: 100%;
             border-radius: 999px;
-            background: linear-gradient(90deg, #10b981 0%, #22d3ee 50%, #f59e0b 100%);
+            background: linear-gradient(90deg, #a67c2e 0%, #d4a853 55%, #e6c378 100%);
             transform-origin: left center;
-            animation: qsScaleX 420ms var(--ease-out-quint) both;
+            animation: fvScaleX 420ms var(--ease-out-quint) both;
             will-change: transform;
         }
         .card-metrics {
@@ -849,33 +847,36 @@ def _inject_styles() -> None:
             border-top: 1px solid var(--line);
             padding-top: 10px;
         }
-        .mini-label { display: block; color: #9ca3af; font-size: 0.62rem; font-weight: 600; text-transform: uppercase; }
+        .mini-label { display: block; color: #9ca3af; font-size: 0.62rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
         .mini-value { display: block; margin-top: 2px; font-size: 0.78rem; font-weight: 700; }
 
         /* Semantic metric colors with high contrast (>= 4.5:1) */
         .metric-pill-pos { color: #34d399 !important; font-weight: 700; }
         .metric-pill-neg { color: #fda4af !important; font-weight: 700; }
         .metric-pill-neutral { color: #d1d5db !important; font-weight: 600; }
+        .metric-pill-gold { color: #e6c378 !important; font-weight: 700; }
         .metric-pill-amber { color: #fcd34d !important; font-weight: 700; }
-        .metric-pill-cyan { color: #38bdf8 !important; font-weight: 700; }
+        .metric-pill-blue { color: #60a5fa !important; font-weight: 700; }
+        .metric-pill-cyan { color: #60a5fa !important; font-weight: 700; }
 
         .rating-pill { border-radius: 999px; padding: 2px 8px; font-size: 0.72rem; font-weight: 700; }
-        .rating-pill-strong-buy { background: rgba(16, 185, 129, 0.22); border: 1px solid #10b981; color: #34d399; }
-        .rating-pill-buy { background: rgba(16, 185, 129, 0.12); border: 1px solid rgba(16, 185, 129, 0.4); color: #6ee7b7; }
-        .rating-pill-hold { background: rgba(245, 158, 11, 0.16); border: 1px solid #f59e0b; color: #fbbf24; }
-        .rating-pill-sell { background: rgba(244, 63, 94, 0.16); border: 1px solid rgba(244, 63, 94, 0.5); color: #fda4af; }
-        .rating-pill-strong-sell { background: rgba(244, 63, 94, 0.28); border: 1px solid #f43f5e; color: #ff4d6d; }
-        
+        .rating-pill-strong-buy { background: rgba(52, 211, 153, 0.16); border: 1px solid #34d399; color: #34d399; }
+        .rating-pill-buy { background: rgba(52, 211, 153, 0.10); border: 1px solid rgba(52, 211, 153, 0.36); color: #6ee7b7; }
+        .rating-pill-hold { background: rgba(212, 168, 83, 0.16); border: 1px solid #d4a853; color: #e6c378; }
+        .rating-pill-sell { background: rgba(251, 113, 133, 0.15); border: 1px solid rgba(251, 113, 133, 0.45); color: #fda4af; }
+        .rating-pill-strong-sell { background: rgba(251, 113, 133, 0.25); border: 1px solid #fb7185; color: #fda4af; }
+
         .stock-kpi-card {
             padding: 14px 18px;
             border-radius: 12px;
             border: 1px solid var(--line);
             background: var(--surface);
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
             transition: transform 180ms var(--ease-out-quint), border-color 180ms ease;
         }
         .stock-kpi-card:hover {
             transform: translateY(-1px);
-            border-color: rgba(16, 185, 129, 0.35);
+            border-color: rgba(212, 168, 83, 0.38);
         }
         .stock-kpi-title {
             font-size: 0.68rem;
@@ -900,8 +901,8 @@ def _inject_styles() -> None:
         div[data-testid="stDownloadButton"] button:hover,
         div[data-testid="stPopover"] button:hover {
             transform: translateY(-1px);
-            border-color: rgba(52, 211, 153, 0.45) !important;
-            box-shadow: 0 4px 14px -2px rgba(52, 211, 153, 0.15) !important;
+            border-color: rgba(212, 168, 83, 0.48) !important;
+            box-shadow: 0 4px 14px -2px rgba(212, 168, 83, 0.14) !important;
         }
         div[data-testid="stButton"] button:active,
         div[data-testid="stDownloadButton"] button:active,
@@ -912,7 +913,7 @@ def _inject_styles() -> None:
         div[data-testid="stDownloadButton"] button:focus-visible,
         div[data-testid="stPopover"] button:focus-visible,
         div[data-testid="stSegmentedControl"] button:focus-visible {
-            outline: 2px solid #10b981 !important;
+            outline: 2px solid #d4a853 !important;
             outline-offset: 2px !important;
         }
         details[data-testid="stExpander"] summary {
@@ -920,22 +921,22 @@ def _inject_styles() -> None:
             transition: background-color 180ms ease !important;
         }
         details[data-testid="stExpander"] summary:hover {
-            background-color: rgba(255, 255, 255, 0.03) !important;
+            background-color: rgba(212, 168, 83, 0.04) !important;
         }
 
         /* --- Structured Empty States & Callouts --- */
         .empty-state-card {
             padding: 32px 24px;
             border-radius: 12px;
-            border: 1px dashed rgba(255, 255, 255, 0.14);
-            background: rgba(17, 24, 39, 0.45);
+            border: 1px dashed rgba(212, 168, 83, 0.24);
+            background: rgba(17, 20, 27, 0.60);
             text-align: center;
             margin: 16px 0;
         }
         .empty-state-title {
             font-size: 1.05rem;
             font-weight: 700;
-            color: #f9fafb;
+            color: #f3f4f6;
             margin-bottom: 6px;
         }
         .empty-state-desc {
@@ -946,8 +947,8 @@ def _inject_styles() -> None:
             line-height: 1.5;
         }
 
-        /* --- Institutional Skeleton Shimmer System (Bone-level animation) --- */
-        .qs-skeleton-card {
+        /* --- Institutional Skeleton System (GPU-composited opacity animation) --- */
+        .fv-skeleton-card {
             background: var(--surface);
             border: 1px solid var(--line);
             border-radius: 12px;
@@ -955,18 +956,18 @@ def _inject_styles() -> None:
             height: 100%;
             min-height: 220px;
         }
-        .qs-skeleton-card.rank-1 { border-top: 2px solid #fbbf24; }
-        .qs-skeleton-card.rank-2 { border-top: 2px solid #cbd5e1; }
-        .qs-skeleton-card.rank-3 { border-top: 2px solid #c08457; }
+        .fv-skeleton-card.rank-1 { border-top: 2px solid #d4a853; }
+        .fv-skeleton-card.rank-2 { border-top: 2px solid #cbd5e1; }
+        .fv-skeleton-card.rank-3 { border-top: 2px solid #b87333; }
 
-        .qs-skeleton-bone {
-            background: linear-gradient(90deg, rgba(255,255,255,0.04) 0%, rgba(255,255,255,0.11) 50%, rgba(255,255,255,0.04) 100%);
-            background-size: 200% 100%;
-            animation: qsShimmer 1.6s ease-in-out infinite;
+        .fv-skeleton-bone {
+            background: rgba(255, 255, 255, 0.08);
+            animation: fvSkeletonOpacity 1.5s ease-in-out infinite;
+            will-change: opacity;
             border-radius: 4px;
         }
 
-        .qs-skeleton-kpi {
+        .fv-skeleton-kpi {
             background: var(--surface);
             border: 1px solid var(--line);
             border-radius: 12px;
@@ -997,34 +998,34 @@ def render_podium_skeleton(count: int = 3) -> None:
         with cols[rank - 1]:
             st.markdown(
                 f"""
-                <div class="qs-skeleton-card {ranks.get(rank, '')}">
+                <div class="fv-skeleton-card {ranks.get(rank, '')}">
                   <div style="display:flex;justify-content:space-between;align-items:center">
-                    <div class="qs-skeleton-bone" style="height:12px;width:32%"></div>
-                    <div class="qs-skeleton-bone" style="height:18px;width:24%;border-radius:999px"></div>
+                    <div class="fv-skeleton-bone" style="height:12px;width:32%"></div>
+                    <div class="fv-skeleton-bone" style="height:18px;width:24%;border-radius:999px"></div>
                   </div>
                   <div style="margin:14px 0 10px;min-height:38px">
-                    <div class="qs-skeleton-bone" style="height:14px;width:82%;margin-bottom:6px"></div>
-                    <div class="qs-skeleton-bone" style="height:12px;width:55%"></div>
+                    <div class="fv-skeleton-bone" style="height:14px;width:82%;margin-bottom:6px"></div>
+                    <div class="fv-skeleton-bone" style="height:12px;width:55%"></div>
                   </div>
                   <div style="display:flex;align-items:baseline;gap:6px;margin:8px 0 4px">
-                    <div class="qs-skeleton-bone" style="height:28px;width:40%"></div>
-                    <div class="qs-skeleton-bone" style="height:12px;width:20%"></div>
+                    <div class="fv-skeleton-bone" style="height:28px;width:40%"></div>
+                    <div class="fv-skeleton-bone" style="height:12px;width:20%"></div>
                   </div>
                   <div class="score-bar-track" style="margin:4px 0 10px">
-                    <div class="qs-skeleton-bone" style="height:100%;width:100%"></div>
+                    <div class="fv-skeleton-bone" style="height:100%;width:100%"></div>
                   </div>
                   <div class="card-metrics">
                     <div>
-                      <div class="qs-skeleton-bone" style="height:8px;width:60%;margin-bottom:4px"></div>
-                      <div class="qs-skeleton-bone" style="height:14px;width:75%"></div>
+                      <div class="fv-skeleton-bone" style="height:8px;width:60%;margin-bottom:4px"></div>
+                      <div class="fv-skeleton-bone" style="height:14px;width:75%"></div>
                     </div>
                     <div>
-                      <div class="qs-skeleton-bone" style="height:8px;width:60%;margin-bottom:4px"></div>
-                      <div class="qs-skeleton-bone" style="height:14px;width:75%"></div>
+                      <div class="fv-skeleton-bone" style="height:8px;width:60%;margin-bottom:4px"></div>
+                      <div class="fv-skeleton-bone" style="height:14px;width:75%"></div>
                     </div>
                     <div>
-                      <div class="qs-skeleton-bone" style="height:8px;width:60%;margin-bottom:4px"></div>
-                      <div class="qs-skeleton-bone" style="height:14px;width:75%"></div>
+                      <div class="fv-skeleton-bone" style="height:8px;width:60%;margin-bottom:4px"></div>
+                      <div class="fv-skeleton-bone" style="height:14px;width:75%"></div>
                     </div>
                   </div>
                 </div>
@@ -1040,14 +1041,14 @@ def render_stock_screener_skeleton() -> None:
         with col:
             st.markdown(
                 """
-                <div class="qs-skeleton-kpi">
-                  <div class="qs-skeleton-bone" style="height:10px;width:60%;margin-bottom:8px"></div>
-                  <div class="qs-skeleton-bone" style="height:24px;width:45%"></div>
+                <div class="fv-skeleton-kpi">
+                  <div class="fv-skeleton-bone" style="height:10px;width:60%;margin-bottom:8px"></div>
+                  <div class="fv-skeleton-bone" style="height:24px;width:45%"></div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
-    st.markdown('<div class="qs-skeleton-bone" style="height:160px;width:100%;margin-top:16px;border-radius:12px"></div>', unsafe_allow_html=True)
+    st.markdown('<div class="fv-skeleton-bone" style="height:160px;width:100%;margin-top:16px;border-radius:12px"></div>', unsafe_allow_html=True)
 
 
 render_skeleton_cards = render_podium_skeleton
@@ -1097,18 +1098,22 @@ def apply_modern_plotly_theme(figure: go.Figure) -> go.Figure:
 
     layout_updates: dict[str, Any] = {
         "transition": {"duration": 320, "easing": "cubic-in-out"},
-        "uirevision": "quantstar-keep-zoom",
+        "uirevision": "folioverdict-keep-zoom",
         "paper_bgcolor": "rgba(0,0,0,0)",
-        "plot_bgcolor": "rgba(17,24,39,.4)",
+        "plot_bgcolor": "rgba(17,20,27,0.55)",
         "font": {
             "family": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
             "color": "#9CA3AF",
             "size": 12,
         },
         "hovermode": "x unified",
-        "hoverlabel": {"bgcolor": "#1F2937", "bordercolor": "#374151", "font": {"color": "#F9FAFB"}},
+        "hoverlabel": {
+            "bgcolor": "#151922",
+            "bordercolor": "rgba(212,168,83,0.45)",
+            "font": {"color": "#F3F4F6", "size": 12},
+        },
         "margin": {"l": 56, "r": 28, "t": top_margin, "b": 46},
-        "colorway": ["#10B981", "#22D3EE", "#F59E0B", "#F43F5E", "#818CF8", "#A3E635"],
+        "colorway": ["#D4A853", "#60A5FA", "#34D399", "#FB7185", "#A78BFA", "#E5E7EB"],
         "legend": {
             "bgcolor": "rgba(0,0,0,0)",
             "font": {"color": "#D1D5DB", "size": 11},
@@ -1129,14 +1134,15 @@ def apply_modern_plotly_theme(figure: go.Figure) -> go.Figure:
             "y": title_y,
             "xanchor": "left",
             "yanchor": "top",
-            "font": {"size": 13, "color": "#F9FAFB"},
+            "font": {"size": 13.5, "color": "#F3F4F6"},
         }
 
     figure.update_layout(**layout_updates)
     axis_style = {
-        "gridcolor": "rgba(255,255,255,.05)",
+        "gridcolor": "rgba(255,255,255,0.05)",
         "zeroline": False,
-        "linecolor": "rgba(255,255,255,.08)",
+        "linecolor": "rgba(255,255,255,0.09)",
+        "tickfont": {"color": "#9CA3AF", "size": 11},
         "automargin": True,
     }
     figure.update_xaxes(**axis_style)
@@ -1334,7 +1340,7 @@ def _render_pdf_popover_content(
         st.download_button(
             label="Download PDF Tear-Sheet",
             data=pdf_bytes,
-            file_name=f"QuantStar_TearSheet_{scheme_code}_{date_str}.pdf",
+            file_name=f"FolioVerdict_TearSheet_{scheme_code}_{date_str}.pdf",
             mime="application/pdf",
             icon=":material/download:",
             width="stretch",
@@ -1347,7 +1353,7 @@ def _render_pdf_popover_content(
 
 def _render_methodology_popover_content() -> None:
     """Render comprehensive educational tabs inside the Methodology header popover."""
-    st.markdown("**QuantStar Quantitative Framework**")
+    st.markdown("**FolioVerdict Quantitative Framework**")
     m_tab1, m_tab2, m_tab3, m_tab4 = st.tabs([
         "Factor Model",
         "Star Distribution",
@@ -1401,7 +1407,7 @@ def _render_podium_cards(rated: pd.DataFrame) -> None:
     st.markdown('<p class="section-kicker">Peer podium</p>', unsafe_allow_html=True)
     podium_columns = st.columns(3)
     rank_styles = {1: "rank-1", 2: "rank-2", 3: "rank-3"}
-    medal_colors = {1: "#F59E0B", 2: "#CBD5E1", 3: "#D97706"}
+    medal_colors = {1: "#D4A853", 2: "#CBD5E1", 3: "#B87333"}
     medal_labels = {1: "01 · GOLD", 2: "02 · SILVER", 3: "03 · BRONZE"}
     for rank, (_, fund) in enumerate(rated.head(3).iterrows(), start=1):
         rolling_return = fund.get("rolling_return")
@@ -1420,7 +1426,7 @@ def _render_podium_cards(rated: pd.DataFrame) -> None:
         score_val = float(fund.get("composite_score", 50.0))
         star_val = int(fund.get("star_rating", 3))
         card = f"""
-        <div class="glass-card podium-card {rank_styles[rank]} qs-card-stagger-{rank}">
+        <div class="glass-card podium-card {rank_styles[rank]} fv-card-stagger-{rank}">
           <div class="podium-top">
             <span class="rank-medal" style="display:inline-flex;align-items:center;gap:6px;color:{medal_colors[rank]}">
               {render_icon("trophy" if rank == 1 else "medal", size=15, color=medal_colors[rank])}
@@ -1433,7 +1439,7 @@ def _render_podium_cards(rated: pd.DataFrame) -> None:
           <div class="score-bar-track"><div class="score-bar-fill" style="width:{score_val:.1f}%"></div></div>
           <div class="card-metrics">
             <div><span class="mini-label">3Y ROLLING CAGR</span><span class="mini-value {ret_cls}">{ret_str}</span></div>
-            <div><span class="mini-label">SHARPE RATIO</span><span class="mini-value metric-pill-cyan">{sharpe_str}</span></div>
+            <div><span class="mini-label">SHARPE RATIO</span><span class="mini-value metric-pill-gold">{sharpe_str}</span></div>
             <div><span class="mini-label">MAX DRAWDOWN</span><span class="mini-value metric-pill-neg">{dd_str}</span></div>
           </div>
         </div>
@@ -1462,20 +1468,20 @@ def _render_search_and_pool() -> None:
     k1, k2, k3 = st.columns(3)
     with k1:
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-1"><div class="stock-kpi-title">Active Universe</div>
-            <div class="stock-kpi-val" style="color:#F9FAFB">{len(pool)} <span style="font-size:0.8rem;color:#9CA3AF">Schemes</span></div></div>""",
+            f"""<div class="stock-kpi-card fv-card-stagger-1"><div class="stock-kpi-title">Active Universe</div>
+            <div class="stock-kpi-val" style="color:#F3F4F6">{len(pool)} <span style="font-size:0.8rem;color:#9CA3AF">Schemes</span></div></div>""",
             unsafe_allow_html=True,
         )
     with k2:
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-2"><div class="stock-kpi-title">Mean Expense Ratio</div>
-            <div class="stock-kpi-val" style="color:#22D3EE">{mean_ter:.2f}% <span style="font-size:0.8rem;color:#9CA3AF">TER</span></div></div>""",
+            f"""<div class="stock-kpi-card fv-card-stagger-2"><div class="stock-kpi-title">Mean Expense Ratio</div>
+            <div class="stock-kpi-val" style="color:#60A5FA">{mean_ter:.2f}% <span style="font-size:0.8rem;color:#9CA3AF">TER</span></div></div>""",
             unsafe_allow_html=True,
         )
     with k3:
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-3"><div class="stock-kpi-title">Lookback Span</div>
-            <div class="stock-kpi-val" style="color:#10B981">{lookback} <span style="font-size:0.8rem;color:#9CA3AF">Years</span></div></div>""",
+            f"""<div class="stock-kpi-card fv-card-stagger-3"><div class="stock-kpi-title">Lookback Span</div>
+            <div class="stock-kpi-val" style="color:#D4A853">{lookback} <span style="font-size:0.8rem;color:#9CA3AF">Years</span></div></div>""",
             unsafe_allow_html=True,
         )
 
@@ -1584,13 +1590,13 @@ def _render_efficiency_frontier(rated: pd.DataFrame) -> None:
             marker={
                 "size": marker_sizes,
                 "color": frontier["star_rating"],
-                "colorscale": [[0, "#F43F5E"], [0.5, "#F59E0B"], [1, "#10B981"]],
+                "colorscale": [[0, "#FB7185"], [0.5, "#D4A853"], [1, "#34D399"]],
                 "cmin": 1,
                 "cmax": 5,
                 "showscale": True,
                 "colorbar": {"title": "Stars", "tickvals": [1, 2, 3, 4, 5]},
-                "line": {"color": "rgba(255,255,255,.55)", "width": 1},
-                "opacity": 0.9,
+                "line": {"color": "rgba(255,255,255,.45)", "width": 1},
+                "opacity": 0.92,
             },
             hovertemplate=(
                 "<b>%{text}</b><br>Volatility %{x:.2f}%<br>3Y rolling return %{y:.2f}%"
@@ -1634,10 +1640,10 @@ def _render_radar_chart(rated: pd.DataFrame) -> None:
     labels = ["Return", "Sharpe", "Sortino", "Drawdown Protection", "Low TER"]
     score_columns = list(SCORE_COLUMNS.values())
     colors = [
-        ("#10B981", "rgba(16,185,129,.20)"),
-        ("#22D3EE", "rgba(34,211,238,.18)"),
-        ("#F59E0B", "rgba(245,158,11,.18)"),
-        ("#818CF8", "rgba(129,140,248,.18)"),
+        ("#D4A853", "rgba(212,168,83,.22)"),
+        ("#60A5FA", "rgba(96,165,250,.18)"),
+        ("#34D399", "rgba(52,211,153,.18)"),
+        ("#A78BFA", "rgba(167,139,250,.18)"),
     ]
     figure = go.Figure()
     for index, code in enumerate(selected_codes):
@@ -1660,7 +1666,7 @@ def _render_radar_chart(rated: pd.DataFrame) -> None:
         title="Multi-factor normalized profile",
         polar={
             "domain": {"y": [0.03, 0.86]},
-            "bgcolor": "rgba(17,24,39,.4)",
+            "bgcolor": "rgba(17,20,27,.55)",
             "radialaxis": {"visible": True, "range": [0, 100], "gridcolor": "rgba(255,255,255,.08)", "tickfont": {"color": "#9CA3AF"}},
             "angularaxis": {"gridcolor": "rgba(255,255,255,.08)", "linecolor": "rgba(255,255,255,.10)", "tickfont": {"color": "#D1D5DB"}},
         },
@@ -1680,7 +1686,7 @@ def _render_growth_chart(
         step=5_000,
         key="growth_initial_amount",
     )
-    colors = ["#10B981", "#22D3EE", "#F59E0B", "#F43F5E", "#818CF8", "#A3E635"]
+    colors = ["#D4A853", "#60A5FA", "#34D399", "#FB7185", "#A78BFA", "#E5E7EB"]
     figure = go.Figure()
     for index, fund in enumerate(peer_pool):
         history = histories.get(int(fund["scheme_code"]))
@@ -1716,9 +1722,9 @@ def _render_growth_chart(
                     {"count": 5, "label": "5Y", "step": "year", "stepmode": "backward"},
                     {"label": "ALL", "step": "all"},
                 ],
-                "bgcolor": "#111827",
-                "activecolor": "#065F46",
-                "font": {"color": "#D1D5DB"},
+                "bgcolor": "#11141B",
+                "activecolor": "#8C6823",
+                "font": {"color": "#F3F4F6"},
                 "x": 1.0,
                 "xanchor": "right",
                 "y": 1.15,
@@ -1735,7 +1741,7 @@ def _render_growth_chart(
 def _render_drawdown_chart(
     peer_pool: list[dict[str, Any]], histories: dict[int, pd.DataFrame]
 ) -> None:
-    colors = ["#10B981", "#22D3EE", "#F59E0B", "#F43F5E", "#818CF8", "#A3E635"]
+    colors = ["#D4A853", "#60A5FA", "#34D399", "#FB7185", "#A78BFA", "#E5E7EB"]
     figure = go.Figure()
     for index, fund in enumerate(peer_pool):
         history = histories.get(int(fund["scheme_code"]))
@@ -1774,7 +1780,7 @@ def _reset_weights() -> None:
 
 
 def _render_weight_allocation(weights: dict[str, float]) -> None:
-    colors = ["#10B981", "#22D3EE", "#818CF8", "#F43F5E", "#F59E0B"]
+    colors = ["#D4A853", "#60A5FA", "#34D399", "#FB7185", "#A78BFA"]
     figure = go.Figure()
     for index, (metric, share) in enumerate(weights.items()):
         figure.add_trace(
@@ -1786,7 +1792,7 @@ def _render_weight_allocation(weights: dict[str, float]) -> None:
                 marker_color=colors[index],
                 text=f"{share:.0%}",
                 textposition="inside",
-                insidetextfont={"size": 10, "color": "#07110F"},
+                insidetextfont={"size": 10, "color": "#090B0F"},
                 hovertemplate=f"{WEIGHT_LABELS[metric]}: %{{x:.1f}}%<extra></extra>",
             )
         )
@@ -1829,16 +1835,26 @@ def _sip_summary_card(
     stagger_idx: int = 1,
     icon_name: str = "wallet",
 ) -> str:
-    badge_cls = "cyan" if "22d3ee" in accent.lower() or "34d399" in accent.lower() else ("rose" if "fda4af" in accent.lower() or "f43f5e" in accent.lower() else "slate")
+    acc_l = accent.lower()
+    if any(c in acc_l for c in ("34d399", "10b981")):
+        badge_cls = "emerald"
+    elif any(c in acc_l for c in ("60a5fa", "38bdf8", "22d3ee")):
+        badge_cls = "blue"
+    elif any(c in acc_l for c in ("d4a853", "e6c378", "f59e0b")):
+        badge_cls = "amber"
+    elif any(c in acc_l for c in ("fda4af", "fb7185", "f43f5e")):
+        badge_cls = "rose"
+    else:
+        badge_cls = "slate"
     return f"""
-    <div class="glass-card summary-card qs-card-stagger-{stagger_idx}" style="min-height:160px">
+    <div class="glass-card summary-card fv-card-stagger-{stagger_idx}" style="min-height:160px">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
         <div class="stock-kpi-title" style="margin:0">{html.escape(title)}</div>
-        <span class="qs-icon-badge {badge_cls}">{render_icon(icon_name, size=14, color=accent)}</span>
+        <span class="fv-icon-badge {badge_cls}">{render_icon(icon_name, size=14, color=accent)}</span>
       </div>
       <div class="summary-main" style="color:{accent};font-size:1.6rem;font-weight:800;line-height:1;margin:8px 0;font-variant-numeric:tabular-nums">{html.escape(main)}</div>
       <div style="color:#9ca3af;font-size:0.75rem">{html.escape(detail)}</div>
-      {f'<div style="margin-top:8px;font-size:0.7rem;color:#6ee7b7">{html.escape(badge)}</div>' if badge else ''}
+      {f'<div style="margin-top:8px;font-size:0.7rem;color:#E6C378">{html.escape(badge)}</div>' if badge else ''}
     </div>
     """
 
@@ -1847,7 +1863,7 @@ def _render_sip_wealth_chart(
     trajectories: list[tuple[str, pd.DataFrame]],
 ) -> None:
     figure = go.Figure()
-    palette = ["#10B981", "#22D3EE"]
+    palette = ["#D4A853", "#60A5FA"]
     first_trajectory = next((frame for _, frame in trajectories if not frame.empty), None)
     if first_trajectory is not None:
         downsampled_first = downsample_series(first_trajectory, max_points=300)
@@ -1875,7 +1891,7 @@ def _render_sip_wealth_chart(
                 mode="lines",
                 line={"color": color, "width": 2.8, "shape": "spline"},
                 fill="tozeroy",
-                fillcolor="rgba(16,185,129,.10)" if index == 0 else "rgba(34,211,238,.08)",
+                fillcolor="rgba(212,168,83,.11)" if index == 0 else "rgba(96,165,250,.09)",
                 hovertemplate="%{x|%d %b %Y}<br>Portfolio ₹%{y:,.0f}<extra>%{fullData.name}</extra>",
             )
         )
@@ -1904,9 +1920,9 @@ def _render_post_tax_waterfall(post_tax: dict[str, Any]) -> None:
                 post_tax["net_take_home_corpus"],
             ],
             connector={"line": {"color": "rgba(156,163,175,.35)"}},
-            increasing={"marker": {"color": "#10B981"}},
-            decreasing={"marker": {"color": "#F43F5E"}},
-            totals={"marker": {"color": "#22D3EE"}},
+            increasing={"marker": {"color": "#34D399"}},
+            decreasing={"marker": {"color": "#FB7185"}},
+            totals={"marker": {"color": "#D4A853"}},
             hovertemplate="%{x}<br>₹%{y:,.0f}<extra></extra>",
         )
     )
@@ -1996,9 +2012,9 @@ def _render_sip_simulator(peer_pool: list[dict[str, Any]]) -> None:
     pre_xirr_str = f"▲ +{summary['pre_tax_xirr']*100:.2f}% pre-tax XIRR" if np.isfinite(summary["pre_tax_xirr"]) else "N/A pre-tax XIRR"
     post_xirr_str = f"▲ +{post_tax['post_tax_xirr']*100:.2f}% post-tax XIRR" if np.isfinite(post_tax["post_tax_xirr"]) else "N/A post-tax XIRR"
     cards = [
-        _sip_summary_card("Total invested principal", _format_lakh(summary["total_invested"]), units_text, "#F9FAFB", stagger_idx=1, icon_name="wallet"),
-        _sip_summary_card("Pre-tax corpus", _format_lakh(summary["gross_corpus"]), pre_xirr_str, "#34D399", stagger_idx=2, icon_name="trending_up"),
-        _sip_summary_card("Total friction drag", _format_lakh(friction), f"Exit load + tax incl. {format_inr(post_tax['cess'], compact=False)} cess", "#FDA4AF", badge=f"Est. TER drag {format_inr(post_tax['estimated_ter_drag'], compact=False)}", stagger_idx=3, icon_name="percent"),
+        _sip_summary_card("Total invested principal", _format_lakh(summary["total_invested"]), units_text, "#F3F4F6", stagger_idx=1, icon_name="wallet"),
+        _sip_summary_card("Pre-tax corpus", _format_lakh(summary["gross_corpus"]), pre_xirr_str, "#D4A853", stagger_idx=2, icon_name="trending_up"),
+        _sip_summary_card("Total friction drag", _format_lakh(friction), f"Exit load + tax incl. {format_inr(post_tax['cess'], compact=False)} cess", "#FB7185", badge=f"Est. TER drag {format_inr(post_tax['estimated_ter_drag'], compact=False)}", stagger_idx=3, icon_name="percent"),
         _sip_summary_card("Net take-home", _format_lakh(post_tax["net_take_home_corpus"]), post_xirr_str, "#34D399", stagger_idx=4, icon_name="receipt"),
     ]
     for column, card in zip(summary_columns, cards):
@@ -2144,12 +2160,12 @@ def _render_star_trap_backtester(
     score_fig = go.Figure()
     score_fig.add_shape(
         type="rect", x0=65, x1=score_max, y0=forward_min, y1=median_forward,
-        fillcolor="rgba(244,63,94,.10)", line={"width": 0}, layer="below",
+        fillcolor="rgba(251,113,133,.10)", line={"width": 0}, layer="below",
     )
     status_colors = {
-        "▼ Star Trap": "#F43F5E",
-        "▲ Consistent Compounder": "#10B981",
-        "▲ Rising Star": "#22D3EE",
+        "▼ Star Trap": "#FB7185",
+        "▲ Consistent Compounder": "#34D399",
+        "▲ Rising Star": "#D4A853",
         "— Neutral": "#9CA3AF",
     }
     for status, group in results.groupby("status"):
@@ -2161,7 +2177,7 @@ def _render_star_trap_backtester(
                 mode="markers",
                 customdata=clean_names,
                 name=status,
-                marker={"size": 13, "color": status_colors.get(status, "#9CA3AF"), "line": {"color": "rgba(255,255,255,.7)", "width": 1.2}},
+                marker={"size": 13, "color": status_colors.get(status, "#9CA3AF"), "line": {"color": "rgba(255,255,255,.55)", "width": 1.2}},
                 hovertemplate="<b>%{customdata}</b><br>Past score: %{x:.1f}<br>Forward CAGR: %{y:.2f}%<extra>%{fullData.name}</extra>",
             )
         )
@@ -2177,8 +2193,8 @@ def _render_star_trap_backtester(
 
     migration = go.Figure()
     clean_migration_names = [_clean_scheme_name(s, max_chars=24) for s in results["scheme_name"]]
-    migration.add_trace(go.Bar(x=clean_migration_names, y=results["in_sample_cagr"], name="In-sample 3Y CAGR", marker_color="#818CF8"))
-    migration.add_trace(go.Bar(x=clean_migration_names, y=results["forward_3y_cagr"], name="Forward 3Y CAGR", marker_color="#10B981"))
+    migration.add_trace(go.Bar(x=clean_migration_names, y=results["in_sample_cagr"], name="In-sample 3Y CAGR", marker_color="#60A5FA"))
+    migration.add_trace(go.Bar(x=clean_migration_names, y=results["forward_3y_cagr"], name="Forward 3Y CAGR", marker_color="#D4A853"))
     migration.update_layout(title="Three-year return migration", barmode="group", xaxis_title="Fund", yaxis_title="CAGR (%)", height=450)
     st.plotly_chart(apply_modern_plotly_theme(migration), width="stretch", config=PLOTLY_CONFIG)
 
@@ -2280,27 +2296,27 @@ def _render_liquidity_monitor(peer_pool: list[dict[str, Any]], rated: pd.DataFra
     k1, k2, k3, k4 = st.columns(4)
     with k1:
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-1"><div class="stock-kpi-title">Peer Liquidity Health</div>
-            <div class="stock-kpi-val" style="color:{'#34D399' if avg_score >= 60 else '#F59E0B'}">{avg_score:.1f} <span style="font-size:0.75rem;color:#9CA3AF">/ 100</span></div></div>""",
+            f"""<div class="stock-kpi-card fv-card-stagger-1"><div class="stock-kpi-title">Peer Liquidity Health</div>
+            <div class="stock-kpi-val" style="color:{'#34D399' if avg_score >= 60 else '#D4A853'}">{avg_score:.1f} <span style="font-size:0.75rem;color:#9CA3AF">/ 100</span></div></div>""",
             unsafe_allow_html=True,
         )
     with k2:
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-2"><div class="stock-kpi-title">Median 50% Liquidation</div>
+            f"""<div class="stock-kpi-card fv-card-stagger-2"><div class="stock-kpi-title">Median 50% Liquidation</div>
             <div class="stock-kpi-val" style="color:{'#34D399' if med_days <= thresh else '#FDA4AF'}">{med_days:.1f} <span style="font-size:0.75rem;color:#9CA3AF">Days</span></div></div>""",
             unsafe_allow_html=True,
         )
     with k3:
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-3"><div class="stock-kpi-title">Penalty Threshold</div>
-            <div class="stock-kpi-val" style="color:#22D3EE">{thresh:.1f} <span style="font-size:0.75rem;color:#9CA3AF">Days Max</span></div></div>""",
+            f"""<div class="stock-kpi-card fv-card-stagger-3"><div class="stock-kpi-title">Penalty Threshold</div>
+            <div class="stock-kpi-val" style="color:#60A5FA">{thresh:.1f} <span style="font-size:0.75rem;color:#9CA3AF">Days Max</span></div></div>""",
             unsafe_allow_html=True,
         )
     with k4:
         status_label = "ACTIVE" if penalty_active else "OFF"
-        status_color = "#34D399" if penalty_active else "#9CA3AF"
+        status_color = "#D4A853" if penalty_active else "#9CA3AF"
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-4"><div class="stock-kpi-title">SEBI Penalty Status</div>
+            f"""<div class="stock-kpi-card fv-card-stagger-4"><div class="stock-kpi-title">SEBI Penalty Status</div>
             <div class="stock-kpi-val" style="color:{status_color}">{status_label} <span style="font-size:0.75rem;color:#9CA3AF">{"-15 pts max" if penalty_active else "Unadjusted"}</span></div></div>""",
             unsafe_allow_html=True,
         )
@@ -2335,9 +2351,9 @@ def _render_liquidity_monitor(peer_pool: list[dict[str, Any]], rated: pd.DataFra
 
     clean_fund_names = [_clean_scheme_name(s, max_chars=28) for s in scored["fund_name"]]
     bar = go.Figure()
-    bar.add_trace(go.Bar(y=clean_fund_names, x=scored["days_to_liquidate_25pct"], name="25% Portfolio", orientation="h", marker_color="#22D3EE"))
-    bar.add_trace(go.Bar(y=clean_fund_names, x=scored["days_to_liquidate_50pct"], name="50% Portfolio", orientation="h", marker_color="#F59E0B"))
-    bar.add_vline(x=float(st.session_state["regulatory_penalty_threshold"]), line_dash="dash", line_color="#F43F5E", annotation_text="Penalty threshold")
+    bar.add_trace(go.Bar(y=clean_fund_names, x=scored["days_to_liquidate_25pct"], name="25% Portfolio", orientation="h", marker_color="#60A5FA"))
+    bar.add_trace(go.Bar(y=clean_fund_names, x=scored["days_to_liquidate_50pct"], name="50% Portfolio", orientation="h", marker_color="#D4A853"))
+    bar.add_vline(x=float(st.session_state["regulatory_penalty_threshold"]), line_dash="dash", line_color="#FB7185", annotation_text="Penalty threshold")
     bar.update_layout(title="SEBI stress-test liquidation horizon", barmode="group", xaxis_title="Trading days to liquidate", height=390)
     st.plotly_chart(apply_modern_plotly_theme(bar), width="stretch", config=PLOTLY_CONFIG)
 
@@ -2347,7 +2363,7 @@ def _render_liquidity_monitor(peer_pool: list[dict[str, Any]], rated: pd.DataFra
             y=scored["days_to_liquidate_50pct"],
             mode="markers",
             customdata=[_clean_scheme_name(s, max_chars=28) for s in scored["fund_name"]],
-            marker={"size": 14 + pd.to_numeric(scored["small_mid_cap_exposure_pct"], errors="coerce").fillna(0) * 0.35, "color": scored["liquidity_score"], "colorscale": "Viridis", "cmin": 0, "cmax": 100, "showscale": True, "colorbar": {"title": "Score"}, "line": {"color": "rgba(255,255,255,0.7)", "width": 1.2}},
+            marker={"size": 14 + pd.to_numeric(scored["small_mid_cap_exposure_pct"], errors="coerce").fillna(0) * 0.35, "color": scored["liquidity_score"], "colorscale": [[0, "#FB7185"], [0.5, "#D4A853"], [1, "#34D399"]], "cmin": 0, "cmax": 100, "showscale": True, "colorbar": {"title": "Score"}, "line": {"color": "rgba(255,255,255,0.55)", "width": 1.2}},
             hovertemplate="<b>%{customdata}</b><br>AUM: ₹%{x:,.0f} Cr<br>50% Liquidation: %{y:.1f} days<extra></extra>",
         )
     )
@@ -2432,7 +2448,7 @@ def _render_holdings_intelligence(peer_pool: list[dict[str, Any]]) -> None:
             texttemplate="%{text:.1f}%",
             zmin=0,
             zmax=100,
-            colorscale=[[0, "#0B0F19"], [0.2, "#164E63"], [0.5, "#F59E0B"], [1, "#F43F5E"]],
+            colorscale=[[0, "#090B0F"], [0.25, "#1E293B"], [0.55, "#D4A853"], [1, "#FB7185"]],
             colorbar={"title": "Overlap %"},
             hovertemplate="%{y}<br>%{x}: %{z:.1f}% overlap<extra></extra>",
         )
@@ -2446,9 +2462,9 @@ def _render_holdings_intelligence(peer_pool: list[dict[str, Any]]) -> None:
             st.info("No common stock holdings for this pair.")
         else:
             butterfly = go.Figure()
-            butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["weight_in_A (%)"], name=fund_a, orientation="h", marker_color="#22D3EE"))
-            butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["weight_in_B (%)"], name=fund_b, orientation="h", marker_color="#10B981"))
-            butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["overlapping_weight (%)"], name="Intersection", orientation="h", marker_color="#F59E0B", opacity=0.8))
+            butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["weight_in_A (%)"], name=fund_a, orientation="h", marker_color="#60A5FA"))
+            butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["weight_in_B (%)"], name=fund_b, orientation="h", marker_color="#D4A853"))
+            butterfly.add_trace(go.Bar(y=breakdown["stock_name"], x=breakdown["overlapping_weight (%)"], name="Intersection", orientation="h", marker_color="#FB7185", opacity=0.85))
             butterfly.update_layout(title="Common stock weights", barmode="group", xaxis_title="Portfolio weight (%)", height=430)
             st.plotly_chart(apply_modern_plotly_theme(butterfly), width="stretch", config=PLOTLY_CONFIG)
             st.dataframe(breakdown.head(10), hide_index=True, width="stretch")
@@ -2457,7 +2473,7 @@ def _render_holdings_intelligence(peer_pool: list[dict[str, Any]]) -> None:
         if sector_data.empty:
             st.info("Sector data is unavailable for this basket.")
         else:
-            treemap = go.Figure(go.Treemap(labels=sector_data["sector"], parents=[""] * len(sector_data), values=sector_data["weight_pct"], marker={"colors": sector_data["weight_pct"], "colorscale": "Viridis", "line": {"color": "#0F172A", "width": 2}}, texttemplate="%{label}<br>%{value:.1f}%", hovertemplate="%{label}<br>%{value:.1f}% exposure<extra></extra>"))
+            treemap = go.Figure(go.Treemap(labels=sector_data["sector"], parents=[""] * len(sector_data), values=sector_data["weight_pct"], marker={"colors": sector_data["weight_pct"], "colorscale": [[0, "#171B24"], [0.5, "#60A5FA"], [1, "#D4A853"]], "line": {"color": "#090B0F", "width": 2}}, texttemplate="%{label}<br>%{value:.1f}%", hovertemplate="%{label}<br>%{value:.1f}% exposure<extra></extra>"))
             treemap.update_layout(title="Combined sector concentration", height=400)
             st.plotly_chart(apply_modern_plotly_theme(treemap), width="stretch", config=PLOTLY_CONFIG)
             st.dataframe(sector_data.rename(columns={"sector": "Sector", "weight_pct": "Basket Weight (%)"}), hide_index=True, width="stretch")
@@ -2565,7 +2581,7 @@ def _render_regime_slicer(
         scatter = go.Figure()
         x_min = min(0.0, float(capture["downside_capture_ratio"].min()) - 10)
         y_max = max(120.0, float(capture["upside_capture_ratio"].max()) + 10)
-        scatter.add_shape(type="rect", x0=x_min, x1=100, y0=100, y1=y_max, fillcolor="rgba(16,185,129,.10)", line={"width": 0}, layer="below")
+        scatter.add_shape(type="rect", x0=x_min, x1=100, y0=100, y1=y_max, fillcolor="rgba(212,168,83,.09)", line={"width": 0}, layer="below")
         clean_capture_names = [_clean_scheme_name(s, max_chars=24) for s in capture["scheme_name"]]
         scatter.add_trace(
             go.Scatter(
@@ -2576,12 +2592,12 @@ def _render_regime_slicer(
                 marker={
                     "size": 13,
                     "color": capture["regime_star_rating"],
-                    "colorscale": "Viridis",
+                    "colorscale": [[0, "#FB7185"], [0.5, "#D4A853"], [1, "#34D399"]],
                     "cmin": 1,
                     "cmax": 5,
                     "showscale": True,
                     "colorbar": {"title": "Stars"},
-                    "line": {"color": "rgba(255,255,255,0.7)", "width": 1.2},
+                    "line": {"color": "rgba(255,255,255,0.55)", "width": 1.2},
                 },
                 hovertemplate="<b>%{customdata}</b><br>Downside: %{x:.1f}%<br>Upside: %{y:.1f}%<extra></extra>",
             )
@@ -2602,7 +2618,7 @@ def _render_regime_slicer(
     if migration_values:
         migration = pd.DataFrame(migration_values).reindex(result["scheme_name"].tolist())
         migration.index = result["scheme_name"].tolist()
-        figure = go.Figure(go.Heatmap(z=migration.to_numpy(), x=migration.columns, y=migration.index, text=migration.to_numpy(), texttemplate="%{text:.0f}★", zmin=1, zmax=5, colorscale=[[0, "#1E293B"], [0.5, "#F59E0B"], [1, "#10B981"]], colorbar={"title": "Stars"}, hovertemplate="%{y}<br>%{x}: %{z:.0f} stars<extra></extra>"))
+        figure = go.Figure(go.Heatmap(z=migration.to_numpy(), x=migration.columns, y=migration.index, text=migration.to_numpy(), texttemplate="%{text:.0f}★", zmin=1, zmax=5, colorscale=[[0, "#171B24"], [0.5, "#D4A853"], [1, "#34D399"]], colorbar={"title": "Stars"}, hovertemplate="%{y}<br>%{x}: %{z:.0f} stars<extra></extra>"))
         figure.update_layout(title="Regime star-rating migration", height=380)
         st.plotly_chart(apply_modern_plotly_theme(figure), width="stretch", config=PLOTLY_CONFIG)
 
@@ -2740,27 +2756,27 @@ def _render_stock_technical_chart(ticker: str, df_daily: pd.DataFrame) -> None:
             low=recent_df["Low"],
             close=recent_df["Close"],
             name="Price",
-            increasing_line_color="#10B981",
-            decreasing_line_color="#F43F5E",
-            increasing_fillcolor="#10B981",
-            decreasing_fillcolor="#F43F5E",
+            increasing_line_color="#34D399",
+            decreasing_line_color="#FB7185",
+            increasing_fillcolor="#34D399",
+            decreasing_fillcolor="#FB7185",
         ),
         row=1, col=1,
     )
     fig.add_trace(
-        go.Scatter(x=recent_df.index, y=ema21, name="EMA-21", line={"color": "#22D3EE", "width": 1.5}),
+        go.Scatter(x=recent_df.index, y=ema21, name="EMA-21", line={"color": "#60A5FA", "width": 1.5}),
         row=1, col=1,
     )
     fig.add_trace(
-        go.Scatter(x=recent_df.index, y=sma50, name="SMA-50", line={"color": "#F59E0B", "width": 1.5, "dash": "dash"}),
+        go.Scatter(x=recent_df.index, y=sma50, name="SMA-50", line={"color": "#D4A853", "width": 1.5, "dash": "dash"}),
         row=1, col=1,
     )
     fig.add_trace(
-        go.Scatter(x=recent_df.index, y=rsi, name="RSI (14)", line={"color": "#818CF8", "width": 1.5}),
+        go.Scatter(x=recent_df.index, y=rsi, name="RSI (14)", line={"color": "#A78BFA", "width": 1.5}),
         row=2, col=1,
     )
-    fig.add_hline(y=70, line_dash="dash", line_color="rgba(244,63,94,0.4)", row=2, col=1)
-    fig.add_hline(y=30, line_dash="dash", line_color="rgba(16,185,129,0.4)", row=2, col=1)
+    fig.add_hline(y=70, line_dash="dash", line_color="rgba(251,113,133,0.45)", row=2, col=1)
+    fig.add_hline(y=30, line_dash="dash", line_color="rgba(52,211,153,0.45)", row=2, col=1)
     fig.add_hrect(y0=30, y1=70, fillcolor="rgba(255,255,255,0.02)", line_width=0, row=2, col=1)
 
     fig.update_layout(
@@ -2853,42 +2869,42 @@ def _render_stock_screener() -> None:
     kpi1, kpi2, kpi3, kpi4 = st.columns(4)
     with kpi1:
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-1">
+            f"""<div class="stock-kpi-card fv-card-stagger-1">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
               <div class="stock-kpi-title" style="margin:0">Coverage Universe</div>
-              <span class="qs-icon-badge slate">{render_icon("layers", size=14, color="#9CA3AF")}</span>
+              <span class="fv-icon-badge slate">{render_icon("layers", size=14, color="#9CA3AF")}</span>
             </div>
-            <div class="stock-kpi-val" style="color:#F9FAFB">{len(scanned)} <span style="font-size:0.8rem;color:#9CA3AF">Stocks</span></div></div>""",
+            <div class="stock-kpi-val" style="color:#F3F4F6">{len(scanned)} <span style="font-size:0.8rem;color:#9CA3AF">Stocks</span></div></div>""",
             unsafe_allow_html=True,
         )
     with kpi2:
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-2">
+            f"""<div class="stock-kpi-card fv-card-stagger-2">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
               <div class="stock-kpi-title" style="margin:0">High Conviction</div>
-              <span class="qs-icon-badge">{render_icon("trending_up", size=14, color="#10B981")}</span>
+              <span class="fv-icon-badge emerald">{render_icon("trending_up", size=14, color="#34D399")}</span>
             </div>
-            <div class="stock-kpi-val" style="color:#10B981">{strong_buys} <span style="font-size:0.8rem;color:#6EE7B7">Strong Buy</span></div></div>""",
+            <div class="stock-kpi-val" style="color:#34D399">{strong_buys} <span style="font-size:0.8rem;color:#6EE7B7">Strong Buy</span></div></div>""",
             unsafe_allow_html=True,
         )
     with kpi3:
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-3">
+            f"""<div class="stock-kpi-card fv-card-stagger-3">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
               <div class="stock-kpi-title" style="margin:0">Constructive / Buy</div>
-              <span class="qs-icon-badge cyan">{render_icon("trending_up", size=14, color="#22D3EE")}</span>
+              <span class="fv-icon-badge blue">{render_icon("trending_up", size=14, color="#60A5FA")}</span>
             </div>
-            <div class="stock-kpi-val" style="color:#34D399">{buys} <span style="font-size:0.8rem;color:#A7F3D0">Buy</span></div></div>""",
+            <div class="stock-kpi-val" style="color:#60A5FA">{buys} <span style="font-size:0.8rem;color:#93C5FD">Buy</span></div></div>""",
             unsafe_allow_html=True,
         )
     with kpi4:
         st.markdown(
-            f"""<div class="stock-kpi-card qs-card-stagger-4">
+            f"""<div class="stock-kpi-card fv-card-stagger-4">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
               <div class="stock-kpi-title" style="margin:0">Neutral / Review</div>
-              <span class="qs-icon-badge amber">{render_icon("clock", size=14, color="#F59E0B")}</span>
+              <span class="fv-icon-badge amber">{render_icon("clock", size=14, color="#D4A853")}</span>
             </div>
-            <div class="stock-kpi-val" style="color:#F59E0B">{holds + max(0, cautions)} <span style="font-size:0.8rem;color:#FCD34D">Hold / Review</span></div></div>""",
+            <div class="stock-kpi-val" style="color:#D4A853">{holds + max(0, cautions)} <span style="font-size:0.8rem;color:#E6C378">Hold / Review</span></div></div>""",
             unsafe_allow_html=True,
         )
 
@@ -2947,8 +2963,8 @@ def _render_stock_screener() -> None:
         type="rect",
         x0=60, x1=100,
         y0=60, y1=100,
-        fillcolor="rgba(16,185,129,0.12)",
-        line={"width": 1, "color": "rgba(16,185,129,0.4)"},
+        fillcolor="rgba(212,168,83,0.09)",
+        line={"width": 1, "color": "rgba(212,168,83,0.42)"},
         layer="below",
     )
     matrix_fig.add_annotation(
@@ -2957,7 +2973,7 @@ def _render_stock_screener() -> None:
         showarrow=False,
         xanchor="left",
         yanchor="bottom",
-        font={"color": "rgba(110,231,183,0.8)", "size": 10.5, "family": "-apple-system, sans-serif"},
+        font={"color": "#E6C378", "size": 10.5, "family": "-apple-system, sans-serif"},
     )
 
     tickers_list = [s["ticker"] for s in scanned]
@@ -2987,12 +3003,12 @@ def _render_stock_screener() -> None:
             marker={
                 "size": [14 + (sc / 100.0) * 12 for sc in intraday_scores],
                 "color": swing_scores,
-                "colorscale": [[0, "#F43F5E"], [0.4, "#F59E0B"], [0.65, "#34D399"], [1, "#10B981"]],
+                "colorscale": [[0, "#FB7185"], [0.45, "#D4A853"], [0.72, "#34D399"], [1, "#10B981"]],
                 "cmin": 20,
                 "cmax": 90,
                 "showscale": True,
                 "colorbar": {"title": "Swing Score"},
-                "line": {"color": "rgba(255,255,255,0.7)", "width": 1.5},
+                "line": {"color": "rgba(255,255,255,0.55)", "width": 1.5},
             },
         )
     )
@@ -3022,13 +3038,13 @@ def _render_stock_screener() -> None:
         feed_badge = "LIVE FEED" if stock_detail.get("is_live_feed") else "SIMULATED CACHE"
         st.markdown(
             f"""
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-radius:12px;background:rgba(30,41,59,0.5);border:1px solid rgba(255,255,255,0.08);margin-bottom:16px">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 18px;border-radius:12px;background:#11141B;border:1px solid rgba(212,168,83,0.22);margin-bottom:16px">
               <div>
-                <span style="font-size:1.25rem;font-weight:800;color:#F9FAFB">{html.escape(stock_detail['name'])}</span>
+                <span style="font-size:1.25rem;font-weight:800;color:#F3F4F6">{html.escape(stock_detail['name'])}</span>
                 <span style="color:#9CA3AF;font-size:0.85rem;margin-left:8px">({stock_detail['ticker']}) · {html.escape(stock_detail['sector'])}</span>
               </div>
               <div style="text-align:right">
-                <span style="font-size:1.35rem;font-weight:800;color:#34D399">₹{stock_detail['current_price']:,.2f}</span>
+                <span class="tabular-nums" style="font-size:1.35rem;font-weight:800;color:#D4A853">₹{stock_detail['current_price']:,.2f}</span>
                 <span style="font-size:0.75rem;color:#9CA3AF;display:block">{feed_badge}</span>
               </div>
             </div>
@@ -3044,11 +3060,11 @@ def _render_stock_screener() -> None:
         with h_col1:
             st.markdown(
                 f"""
-                <div class="glass-card qs-card-stagger-1" style="min-height:360px">
+                <div class="glass-card fv-card-stagger-1" style="min-height:360px">
                   <div style="display:flex;justify-content:space-between;align-items:center">
                     <div style="display:inline-flex;align-items:center;gap:8px">
-                      <span class="qs-icon-badge cyan">{render_icon("zap", size=14, color="#22D3EE")}</span>
-                      <span style="font-size:0.75rem;font-weight:800;color:#22D3EE;letter-spacing:0.08em;text-transform:uppercase">1. Intraday Engine</span>
+                      <span class="fv-icon-badge blue">{render_icon("zap", size=14, color="#60A5FA")}</span>
+                      <span style="font-size:0.75rem;font-weight:800;color:#60A5FA;letter-spacing:0.08em;text-transform:uppercase">1. Intraday Engine</span>
                     </div>
                     <span class="rating-pill {intra_rating_class}">{intra['rating']}</span>
                   </div>
@@ -3088,11 +3104,11 @@ def _render_stock_screener() -> None:
         with h_col2:
             st.markdown(
                 f"""
-                <div class="glass-card qs-card-stagger-2" style="min-height:360px">
+                <div class="glass-card fv-card-stagger-2" style="min-height:360px">
                   <div style="display:flex;justify-content:space-between;align-items:center">
                     <div style="display:inline-flex;align-items:center;gap:8px">
-                      <span class="qs-icon-badge amber">{render_icon("target", size=14, color="#F59E0B")}</span>
-                      <span style="font-size:0.75rem;font-weight:800;color:#F59E0B;letter-spacing:0.08em;text-transform:uppercase">2. Short-Term Swing (1-12W)</span>
+                      <span class="fv-icon-badge amber">{render_icon("target", size=14, color="#D4A853")}</span>
+                      <span style="font-size:0.75rem;font-weight:800;color:#D4A853;letter-spacing:0.08em;text-transform:uppercase">2. Short-Term Swing (1-12W)</span>
                     </div>
                     <span class="rating-pill {swing_rating_class}">{swing['rating']}</span>
                   </div>
@@ -3132,11 +3148,11 @@ def _render_stock_screener() -> None:
         with h_col3:
             st.markdown(
                 f"""
-                <div class="glass-card qs-card-stagger-3" style="min-height:360px">
+                <div class="glass-card fv-card-stagger-3" style="min-height:360px">
                   <div style="display:flex;justify-content:space-between;align-items:center">
                     <div style="display:inline-flex;align-items:center;gap:8px">
-                      <span class="qs-icon-badge">{render_icon("layers", size=14, color="#10B981")}</span>
-                      <span style="font-size:0.75rem;font-weight:800;color:#10B981;letter-spacing:0.08em;text-transform:uppercase">3. Long-Term (3-5Y+)</span>
+                      <span class="fv-icon-badge emerald">{render_icon("layers", size=14, color="#34D399")}</span>
+                      <span style="font-size:0.75rem;font-weight:800;color:#34D399;letter-spacing:0.08em;text-transform:uppercase">3. Long-Term (3-5Y+)</span>
                     </div>
                     <span class="rating-pill {lt_rating_class}">{lt['rating']}</span>
                   </div>
@@ -3204,7 +3220,7 @@ def _render_mf_ratings_workspace(
             <div class="empty-state-card">
               <div class="empty-state-title">At Least 2 Funds Required for Peer-Relative Ranking</div>
               <div class="empty-state-desc">
-                QuantStar relies on cross-sectional percentile normalization and bell-curve star allocation. 
+                FolioVerdict relies on cross-sectional percentile normalization and bell-curve star allocation. 
                 Currently, only {len(rated)} eligible fund is in the active comparison pool.
               </div>
             </div>
@@ -3293,7 +3309,7 @@ def _render_mf_ratings_workspace(
         label_visibility="collapsed",
     )
 
-    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+    st.markdown('<div class="fv-view-enter">', unsafe_allow_html=True)
     if chart_view == "Risk-Return Efficiency":
         _render_efficiency_frontier(rated)
     elif chart_view == "Multi-Factor Radar":
@@ -3380,7 +3396,7 @@ def _render_simulators_workspace(
         key="simulators_sub_toggle",
         label_visibility="collapsed",
     )
-    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+    st.markdown('<div class="fv-view-enter">', unsafe_allow_html=True)
     if sim_view == "Historical Star Trap Backtester":
         _render_star_trap_backtester(peer_pool, weights, rf_rate)
     else:
@@ -3414,7 +3430,7 @@ def _render_regulatory_workspace(
         key="regulatory_sub_toggle",
         label_visibility="collapsed",
     )
-    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+    st.markdown('<div class="fv-view-enter">', unsafe_allow_html=True)
     if reg_view == "Holdings Overlap Heatmap":
         _render_holdings_intelligence(peer_pool)
     elif reg_view == "Market Regime Slicer":
@@ -3469,7 +3485,7 @@ def _render_metals_workspace(
         from metals_engine import _build_synthetic_bundle
         bundle = _build_synthetic_bundle()
 
-    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+    st.markdown('<div class="fv-view-enter">', unsafe_allow_html=True)
 
     if metals_view == "Live Screener & Gold-Silver Ratio":
         lookback_col1, lookback_col2 = st.columns([3, 1])
@@ -3511,12 +3527,12 @@ def _render_metals_workspace(
         with k1:
             st.markdown(
                 f"""
-                <div class="stock-kpi-card qs-card-stagger-1">
+                <div class="stock-kpi-card fv-card-stagger-1">
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
                     <div class="stock-kpi-title" style="margin:0">Gold (INR / 10g)</div>
-                    <span class="qs-icon-badge amber">{render_icon("gem", size=14, color="#F59E0B")}</span>
+                    <span class="fv-icon-badge amber">{render_icon("gem", size=14, color="#D4A853")}</span>
                   </div>
-                  <div class="stock-kpi-val" style="color:#F9FAFB">{format_inr(gold_row['price_inr'], compact=False)}</div>
+                  <div class="stock-kpi-val" style="color:#F3F4F6">{format_inr(gold_row['price_inr'], compact=False)}</div>
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
                     <span class="{gold_delta_cls}" style="font-size:0.75rem">{gold_delta_str}</span>
                     <span class="rating-pill {_pill_class(gold_row['action_signal'])}">{gold_row['action_signal']}</span>
@@ -3528,12 +3544,12 @@ def _render_metals_workspace(
         with k2:
             st.markdown(
                 f"""
-                <div class="stock-kpi-card qs-card-stagger-2">
+                <div class="stock-kpi-card fv-card-stagger-2">
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
                     <div class="stock-kpi-title" style="margin:0">Silver (INR / 1kg)</div>
-                    <span class="qs-icon-badge slate">{render_icon("gem", size=14, color="#CBD5E1")}</span>
+                    <span class="fv-icon-badge slate">{render_icon("gem", size=14, color="#CBD5E1")}</span>
                   </div>
-                  <div class="stock-kpi-val" style="color:#F9FAFB">{format_inr(silver_row['price_inr'], compact=False)}</div>
+                  <div class="stock-kpi-val" style="color:#F3F4F6">{format_inr(silver_row['price_inr'], compact=False)}</div>
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
                     <span class="{silver_delta_cls}" style="font-size:0.75rem">{silver_delta_str}</span>
                     <span class="rating-pill {_pill_class(silver_row['action_signal'])}">{silver_row['action_signal']}</span>
@@ -3549,15 +3565,15 @@ def _render_metals_workspace(
             gsr_zone = gsr.get("valuation_zone", "Balanced Zone")
             st.markdown(
                 f"""
-                <div class="stock-kpi-card qs-card-stagger-3">
+                <div class="stock-kpi-card fv-card-stagger-3">
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
                     <div class="stock-kpi-title" style="margin:0">Gold-to-Silver Ratio</div>
-                    <span class="qs-icon-badge cyan">{render_icon("scale", size=14, color="#22D3EE")}</span>
+                    <span class="fv-icon-badge blue">{render_icon("scale", size=14, color="#60A5FA")}</span>
                   </div>
-                  <div class="stock-kpi-val" style="color:#22D3EE">{gsr_val:.1f} <span style="font-size:0.78rem;color:#9CA3AF">GSR</span></div>
+                  <div class="stock-kpi-val" style="color:#60A5FA">{gsr_val:.1f} <span style="font-size:0.78rem;color:#9CA3AF">GSR</span></div>
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
                     <span style="font-size:0.72rem;color:#9CA3AF">{gsr_rank:.0f}th %ile · Mean {gsr_mean:.1f}</span>
-                    <span class="rating-pill rating-pill-buy" style="font-size:0.65rem">{gsr_zone.split('(')[0].strip()}</span>
+                    <span class="rating-pill rating-pill-hold" style="font-size:0.65rem">{gsr_zone.split('(')[0].strip()}</span>
                   </div>
                 </div>
                 """,
@@ -3567,12 +3583,12 @@ def _render_metals_workspace(
             tailwind = gold_row["fx_tailwind"]
             st.markdown(
                 f"""
-                <div class="stock-kpi-card qs-card-stagger-4">
+                <div class="stock-kpi-card fv-card-stagger-4">
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
                     <div class="stock-kpi-title" style="margin:0">INR FX Tailwind ({lookback_choice})</div>
-                    <span class="qs-icon-badge">{render_icon("trending_up", size=14, color="#10B981")}</span>
+                    <span class="fv-icon-badge emerald">{render_icon("trending_up", size=14, color="#34D399")}</span>
                   </div>
-                  <div class="stock-kpi-val" style="color:#10B981">+{tailwind:.2f}% <span style="font-size:0.78rem;color:#6EE7B7">p.a.</span></div>
+                  <div class="stock-kpi-val" style="color:#34D399">+{tailwind:.2f}% <span style="font-size:0.78rem;color:#6EE7B7">p.a.</span></div>
                   <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px">
                     <span style="font-size:0.72rem;color:#9CA3AF">INR {gold_row['cagr_inr']:.1f}% vs USD {gold_row['cagr_usd']:.1f}%</span>
                     <span class="rating-pill rating-pill-strong-buy" style="font-size:0.65rem">Rupee Shield</span>
@@ -3656,7 +3672,7 @@ def _render_metals_workspace(
                         y=gsr_plot["gsr"],
                         mode="lines",
                         name="Gold-to-Silver Ratio (GSR)",
-                        line={"color": "#22D3EE", "width": 2.5, "shape": "spline"},
+                        line={"color": "#60A5FA", "width": 2.5, "shape": "spline"},
                         hovertemplate="<b>GSR</b>: %{y:.2f}<br>Date: %{x|%d %b %Y}<extra></extra>",
                     )
                 )
@@ -3664,18 +3680,18 @@ def _render_metals_workspace(
                 max_y = max(100.0, float(gsr_plot["gsr"].max()) + 5)
                 fig_gsr.add_hrect(
                     y0=85.0, y1=max_y,
-                    fillcolor="rgba(16, 185, 129, 0.12)", line_width=0, layer="below",
+                    fillcolor="rgba(52, 211, 153, 0.10)", line_width=0, layer="below",
                     annotation_text="Silver Deep Value Zone (> 85)", annotation_position="top left",
                     annotation_font={"color": "#34D399", "size": 10},
                 )
                 fig_gsr.add_hrect(
                     y0=min_y, y1=65.0,
-                    fillcolor="rgba(245, 158, 11, 0.12)", line_width=0, layer="below",
+                    fillcolor="rgba(212, 168, 83, 0.12)", line_width=0, layer="below",
                     annotation_text="Gold Favored Zone (< 65)", annotation_position="bottom left",
-                    annotation_font={"color": "#FCD34D", "size": 10},
+                    annotation_font={"color": "#E6C378", "size": 10},
                 )
                 fig_gsr.add_hline(y=75.0, line_dash="dash", line_color="rgba(156, 163, 175, 0.4)", annotation_text="Historical Median ~75")
-                fig_gsr.add_hline(y=gsr["current_gsr"], line_dash="dot", line_color="#22D3EE", annotation_text=f"Current: {gsr['current_gsr']:.1f}")
+                fig_gsr.add_hline(y=gsr["current_gsr"], line_dash="dot", line_color="#D4A853", annotation_text=f"Current: {gsr['current_gsr']:.1f}")
                 fig_gsr.update_layout(
                     title=f"Gold-to-Silver Ratio Valuation Horizon · {gsr.get('valuation_zone', '')}",
                     xaxis_title="Date",
@@ -3686,8 +3702,8 @@ def _render_metals_workspace(
 
         elif chart_choice == "USD vs. INR Currency Hedge":
             fig_fx = go.Figure()
-            fig_fx.add_trace(go.Bar(x=analyzed["Metal"], y=analyzed["cagr_usd"], name=f"{lookback_choice} USD CAGR (%)", marker_color="#818CF8"))
-            fig_fx.add_trace(go.Bar(x=analyzed["Metal"], y=analyzed["cagr_inr"], name=f"{lookback_choice} INR CAGR (%)", marker_color="#10B981"))
+            fig_fx.add_trace(go.Bar(x=analyzed["Metal"], y=analyzed["cagr_usd"], name=f"{lookback_choice} USD CAGR (%)", marker_color="#60A5FA"))
+            fig_fx.add_trace(go.Bar(x=analyzed["Metal"], y=analyzed["cagr_inr"], name=f"{lookback_choice} INR CAGR (%)", marker_color="#D4A853"))
             fig_fx.update_layout(
                 title=f"USD vs. INR Compounded Returns ({lookback_choice} Lookback) · Rupee Depreciation Tailwind",
                 barmode="group",
@@ -3701,7 +3717,7 @@ def _render_metals_workspace(
             etf_prices = bundle["etf_prices"]
             if not etf_prices.empty:
                 fig_etf = go.Figure()
-                palette = ["#F59E0B", "#CBD5E1", "#22D3EE"]
+                palette = ["#D4A853", "#CBD5E1", "#60A5FA"]
                 for idx, col in enumerate(etf_prices.columns):
                     s = etf_prices[col].dropna()
                     if s.empty:
@@ -3753,18 +3769,18 @@ def _render_metals_workspace(
                     zmin=-1.0,
                     zmax=1.0,
                     colorscale=[
-                        [0.0, "#10B981"],
+                        [0.0, "#34D399"],
                         [0.35, "#065F46"],
-                        [0.5, "#111827"],
-                        [0.75, "#D97706"],
-                        [1.0, "#F43F5E"],
+                        [0.5, "#11141B"],
+                        [0.75, "#D4A853"],
+                        [1.0, "#FB7185"],
                     ],
                     colorbar={"title": "Correlation"},
                     hovertemplate="%{y} vs %{x}: %{z:.2f}<extra></extra>",
                 )
             )
             fig_corr.update_layout(
-                title="Cross-Asset Daily Return Correlation (Deep Emerald Indicates Negative / Uncorrelated Hedge)",
+                title="Cross-Asset Daily Return Correlation (Emerald Indicates Negative / Uncorrelated Hedge)",
                 height=450,
             )
             st.plotly_chart(apply_modern_plotly_theme(fig_corr), width="stretch", config=PLOTLY_CONFIG)
@@ -3772,7 +3788,7 @@ def _render_metals_workspace(
         st.markdown('<p class="section-kicker" style="margin-top:24px">Equity Crash Shield Analysis</p>', unsafe_allow_html=True)
         if crash_alpha:
             crash_df = pd.DataFrame(list(crash_alpha.items()), columns=["Asset", "Avg_Return"]).sort_values("Avg_Return", ascending=True)
-            colors = ["#10B981" if ret > 0 else "#F43F5E" for ret in crash_df["Avg_Return"]]
+            colors = ["#34D399" if ret > 0 else "#FB7185" for ret in crash_df["Avg_Return"]]
             fig_crash = go.Figure(
                 go.Bar(
                     y=crash_df["Asset"],
@@ -3867,9 +3883,9 @@ def _render_metals_workspace(
         with kpi1:
             st.markdown(
                 f"""
-                <div class="stock-kpi-card qs-card-stagger-1">
+                <div class="stock-kpi-card fv-card-stagger-1">
                   <div class="stock-kpi-title">Portfolio CAGR</div>
-                  <div class="stock-kpi-val" style="color:#F9FAFB">{d_stats['cagr']:.2f}%</div>
+                  <div class="stock-kpi-val" style="color:#F3F4F6">{d_stats['cagr']:.2f}%</div>
                   <div class="{cagr_d_cls}" style="font-size:0.75rem;margin-top:4px">{cagr_d_str} vs Baseline</div>
                 </div>
                 """,
@@ -3878,9 +3894,9 @@ def _render_metals_workspace(
         with kpi2:
             st.markdown(
                 f"""
-                <div class="stock-kpi-card qs-card-stagger-2">
+                <div class="stock-kpi-card fv-card-stagger-2">
                   <div class="stock-kpi-title">Annualized Volatility</div>
-                  <div class="stock-kpi-val" style="color:#22D3EE">{d_stats['vol']:.2f}%</div>
+                  <div class="stock-kpi-val" style="color:#60A5FA">{d_stats['vol']:.2f}%</div>
                   <div class="{vol_d_cls}" style="font-size:0.75rem;margin-top:4px">{vol_d_str} vs Baseline</div>
                 </div>
                 """,
@@ -3889,9 +3905,9 @@ def _render_metals_workspace(
         with kpi3:
             st.markdown(
                 f"""
-                <div class="stock-kpi-card qs-card-stagger-3">
+                <div class="stock-kpi-card fv-card-stagger-3">
                   <div class="stock-kpi-title">Sharpe Ratio</div>
-                  <div class="stock-kpi-val" style="color:#10B981">{d_stats['sharpe']:.2f}</div>
+                  <div class="stock-kpi-val" style="color:#D4A853">{d_stats['sharpe']:.2f}</div>
                   <div class="{sharpe_d_cls}" style="font-size:0.75rem;margin-top:4px">{sharpe_d_str} vs Baseline</div>
                 </div>
                 """,
@@ -3900,7 +3916,7 @@ def _render_metals_workspace(
         with kpi4:
             st.markdown(
                 f"""
-                <div class="stock-kpi-card qs-card-stagger-4">
+                <div class="stock-kpi-card fv-card-stagger-4">
                   <div class="stock-kpi-title">Max Drawdown Cushion</div>
                   <div class="stock-kpi-val" style="color:#FDA4AF">{d_stats['max_dd']:.2f}%</div>
                   <div class="{dd_d_cls}" style="font-size:0.75rem;margin-top:4px">{dd_d_str} Saved</div>
@@ -3938,9 +3954,9 @@ def _render_metals_workspace(
                 y=g_blend["value"],
                 mode="lines",
                 name="Diversified Equity + Metals Blend",
-                line={"color": "#10B981", "width": 2.8, "shape": "spline"},
+                line={"color": "#D4A853", "width": 2.8, "shape": "spline"},
                 fill="tozeroy",
-                fillcolor="rgba(16, 185, 129, 0.08)",
+                fillcolor="rgba(212, 168, 83, 0.09)",
                 hovertemplate="Blend: ₹%{y:.1f}<extra></extra>",
             ),
             row=1, col=1,
@@ -3962,9 +3978,9 @@ def _render_metals_workspace(
                 y=dd_blend["drawdown"],
                 mode="lines",
                 name="Blend Drawdown (%)",
-                line={"color": "#F43F5E", "width": 2, "shape": "spline"},
+                line={"color": "#FB7185", "width": 2, "shape": "spline"},
                 fill="tozeroy",
-                fillcolor="rgba(244, 63, 94, 0.10)",
+                fillcolor="rgba(251, 113, 133, 0.10)",
                 hovertemplate="Blend DD: %{y:.2f}%<extra></extra>",
             ),
             row=2, col=1,
@@ -4033,7 +4049,7 @@ def _render_portfolio_audit_workspace(
             "Load Sample Zerodha / Groww Portfolio",
             key="load_sample_portfolio_btn",
             icon=":material/play_arrow:",
-            use_container_width=True,
+            width="stretch",
             help="Load realistic 11-asset sample portfolio (6 NSE stocks, 4 MFs with 1 Regular plan fee leak, 1 Gold ETF).",
         ):
             st.session_state["audited_raw_holdings"] = get_sample_portfolio()
@@ -4042,7 +4058,7 @@ def _render_portfolio_audit_workspace(
             st.rerun()
     with up_c3:
         if st.session_state.get("audited_raw_holdings") is not None and not st.session_state["audited_raw_holdings"].empty:
-            if st.button("Clear Data", key="clear_portfolio_btn", icon=":material/delete_sweep:", use_container_width=True):
+            if st.button("Clear Data", key="clear_portfolio_btn", icon=":material/delete_sweep:", width="stretch"):
                 st.session_state["audited_raw_holdings"] = None
                 st.session_state["portfolio_audit_res"] = None
                 st.toast("Cleared portfolio data.", icon=":material/info:")
@@ -4050,7 +4066,7 @@ def _render_portfolio_audit_workspace(
 
     st.markdown(
         f'<div style="margin-top:-6px;margin-bottom:14px;display:flex;align-items:center;gap:6px;color:#9ca3af;font-size:0.75rem;">'
-        f'{render_icon("shield_check", size=13, color="#10B981")}'
+        f'{render_icon("shield_check", size=13, color="#D4A853")}'
         f'<span>Processed 100% locally in session memory — no portfolio data is stored externally.</span></div>',
         unsafe_allow_html=True,
     )
@@ -4082,7 +4098,7 @@ def _render_portfolio_audit_workspace(
         st.caption("Verify parsed holdings or edit tickers / scheme codes if needed before running the audit:")
         edited_holdings = st.data_editor(
             raw_holdings,
-            use_container_width=True,
+            width="stretch",
             num_rows="dynamic",
             key="audit_raw_holdings_data_editor",
             column_config={
@@ -4128,7 +4144,7 @@ def _render_portfolio_audit_workspace(
     if not audit_sub_view:
         audit_sub_view = "Portfolio Health & Rated Holdings"
 
-    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+    st.markdown('<div class="fv-view-enter">', unsafe_allow_html=True)
 
     # =========================================================================
     # Sub-View 1: Portfolio Health & Rated Holdings
@@ -4139,17 +4155,17 @@ def _render_portfolio_audit_workspace(
             "Total Portfolio Value",
             format_inr(telemetry["total_value"], compact=False),
             f"Net P&L: {format_inr(telemetry['total_pnl'], compact=False)} ({pnl_delta})",
-            "#10B981" if telemetry["total_pnl"] >= 0 else "#F43F5E",
+            "#34D399" if telemetry["total_pnl"] >= 0 else "#FB7185",
             badge=f"{telemetry['holding_count']} Active Holdings",
             stagger_idx=1,
             icon_name="briefcase",
         )
 
         score_val = telemetry["weighted_score"]
-        score_accent = "#10B981" if score_val >= 70 else ("#22D3EE" if score_val >= 60 else ("#F59E0B" if score_val >= 50 else "#F43F5E"))
+        score_accent = "#D4A853" if score_val >= 70 else ("#60A5FA" if score_val >= 60 else ("#FBBF24" if score_val >= 50 else "#FB7185"))
         score_tier = "● Institutional Grade" if score_val >= 70 else ("● Balanced Quality" if score_val >= 55 else "● Restructure Advised")
         card2 = _sip_summary_card(
-            "QuantStar Health Score",
+            "FolioVerdict Health Score",
             f"{score_val:.1f} / 100",
             f"Telemetry: {score_tier}",
             score_accent,
@@ -4159,7 +4175,7 @@ def _render_portfolio_audit_workspace(
         )
 
         critical_items = len(restructure_plan[restructure_plan["verdict"].isin(["SWITCH TO DIRECT", "EXIT / REPLACE", "TRIM"])])
-        crit_accent = "#F59E0B" if critical_items > 0 else "#10B981"
+        crit_accent = "#D4A853" if critical_items > 0 else "#34D399"
         card3 = _sip_summary_card(
             "Action Items Flagged",
             f"{critical_items} Positions",
@@ -4171,7 +4187,7 @@ def _render_portfolio_audit_workspace(
         )
 
         fee_leak = telemetry["annual_fee_leak"]
-        fee_accent = "#F43F5E" if fee_leak > 0 else "#10B981"
+        fee_accent = "#FB7185" if fee_leak > 0 else "#34D399"
         card4 = _sip_summary_card(
             "Annual Fee Leak Detected",
             f"{format_inr(fee_leak, compact=False)}/yr" if fee_leak > 0 else "₹0/yr",
@@ -4194,7 +4210,7 @@ def _render_portfolio_audit_workspace(
         tbl_h1, tbl_h2 = st.columns([3, 1.2])
         with tbl_h1:
             st.markdown('<p class="section-kicker">Unified Asset Ledger</p>', unsafe_allow_html=True)
-            st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Rated Multi-Broker Holdings</h3>', unsafe_allow_html=True)
+            st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F3F4F6">Rated Multi-Broker Holdings</h3>', unsafe_allow_html=True)
         with tbl_h2:
             tbl_filter = st.segmented_control(
                 "Table Filter",
@@ -4243,13 +4259,13 @@ def _render_portfolio_audit_workspace(
             "plan_type": "Plan",
             "portfolio_weight_pct": "Weight (%)",
             "current_value": "Current Value (₹)",
-            "rating_label": "QuantStar Rating",
+            "rating_label": "FolioVerdict Rating",
             "quality_score": "Score (0-100)",
         })
 
         st.dataframe(
             view_table,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             column_config={
                 "Weight (%)": st.column_config.NumberColumn("Weight (%)", format="%.2f%%"),
@@ -4274,7 +4290,7 @@ def _render_portfolio_audit_workspace(
         # Chart A: Current vs Target Asset Allocation Grouped Bar Chart
         with xray_c1:
             st.markdown('<p class="section-kicker">Asset Split vs Policy</p>', unsafe_allow_html=True)
-            st.markdown(f'<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Allocation Benchmark ({risk_prof} Profile)</h3>', unsafe_allow_html=True)
+            st.markdown(f'<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F3F4F6">Allocation Benchmark ({risk_prof} Profile)</h3>', unsafe_allow_html=True)
 
             categories = ["Direct Equities", "Equity Mutual Funds", "Debt/Cash", "Gold & Silver"]
             current_vals = [
@@ -4295,7 +4311,7 @@ def _render_portfolio_audit_workspace(
                 x=categories,
                 y=current_vals,
                 name="Current Portfolio (%)",
-                marker_color="#10B981",
+                marker_color="#D4A853",
                 text=[f"{v:.1f}%" for v in current_vals],
                 textposition="auto",
                 hovertemplate="Current %{x}: %{y:.1f}%<extra></extra>",
@@ -4304,7 +4320,7 @@ def _render_portfolio_audit_workspace(
                 x=categories,
                 y=target_vals,
                 name=f"Target ({risk_prof}) (%)",
-                marker_color="#22D3EE",
+                marker_color="#60A5FA",
                 text=[f"{v:.1f}%" for v in target_vals],
                 textposition="auto",
                 hovertemplate="Target %{x}: %{y:.1f}%<extra></extra>",
@@ -4315,12 +4331,12 @@ def _render_portfolio_audit_workspace(
                 yaxis={"title": "Portfolio Weight (%)", "ticksuffix": "%", "range": [0, max(max(current_vals), max(target_vals)) + 12]},
             )
             apply_modern_plotly_theme(fig_alloc)
-            st.plotly_chart(fig_alloc, use_container_width=True, config=PLOTLY_CONFIG)
+            st.plotly_chart(fig_alloc, width="stretch", config=PLOTLY_CONFIG)
 
         # Chart B: Holding Concentration & Quality Matrix (Bubble Scatter)
         with xray_c2:
             st.markdown('<p class="section-kicker">Risk-Quality Matrix</p>', unsafe_allow_html=True)
-            st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Concentration vs Quality Diagnostics</h3>', unsafe_allow_html=True)
+            st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F3F4F6">Concentration vs Quality Diagnostics</h3>', unsafe_allow_html=True)
 
             scatter_df = rated_df.copy()
             if not restructure_plan.empty:
@@ -4330,12 +4346,12 @@ def _render_portfolio_audit_workspace(
                 scatter_df["action_verdict"] = "HOLD / CORE"
 
             color_map = {
-                "HOLD / CORE": "#10B981",
-                "ACCUMULATE": "#22D3EE",
-                "SWITCH TO DIRECT": "#F59E0B",
+                "HOLD / CORE": "#34D399",
+                "ACCUMULATE": "#60A5FA",
+                "SWITCH TO DIRECT": "#D4A853",
                 "TRIM": "#F59E0B",
-                "CONSOLIDATE (TAIL)": "#A3E635",
-                "EXIT / REPLACE": "#F43F5E",
+                "CONSOLIDATE (TAIL)": "#A78BFA",
+                "EXIT / REPLACE": "#FB7185",
             }
 
             max_wt = max(float(scatter_df["portfolio_weight_pct"].max() or 20.0), 16.0)
@@ -4349,8 +4365,8 @@ def _render_portfolio_audit_workspace(
                 x1=max_wt + 4.0,
                 y0=0.0,
                 y1=50.0,
-                fillcolor="rgba(244, 63, 94, 0.12)",
-                line={"width": 1, "color": "rgba(244, 63, 94, 0.35)", "dash": "dot"},
+                fillcolor="rgba(251, 113, 133, 0.11)",
+                line={"width": 1, "color": "rgba(251, 113, 133, 0.35)", "dash": "dot"},
                 layer="below",
             )
             fig_matrix.add_annotation(
@@ -4358,8 +4374,8 @@ def _render_portfolio_audit_workspace(
                 y=25.0,
                 text="HIGH-RISK DRAG ZONE",
                 showarrow=False,
-                font={"size": 10, "color": "#F43F5E", "family": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif"},
-                opacity=0.75,
+                font={"size": 10, "color": "#FB7185", "family": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif"},
+                opacity=0.80,
             )
 
             # Plot bubble traces grouped by action verdict
@@ -4385,8 +4401,8 @@ def _render_portfolio_audit_workspace(
                     marker={
                         "size": bubble_sizes,
                         "color": v_color,
-                        "opacity": 0.85,
-                        "line": {"width": 1.5, "color": "#111827"},
+                        "opacity": 0.88,
+                        "line": {"width": 1.5, "color": "#090B0F"},
                     },
                     customdata=custom_data,
                     hovertemplate=(
@@ -4401,10 +4417,10 @@ def _render_portfolio_audit_workspace(
             fig_matrix.update_layout(
                 height=340,
                 xaxis={"title": "Portfolio Weight (%)", "ticksuffix": "%", "range": [0, max_wt + 5.0]},
-                yaxis={"title": "QuantStar Quality Score (0–100)", "range": [10, 100]},
+                yaxis={"title": "FolioVerdict Quality Score (0–100)", "range": [10, 100]},
             )
             apply_modern_plotly_theme(fig_matrix)
-            st.plotly_chart(fig_matrix, use_container_width=True, config=PLOTLY_CONFIG)
+            st.plotly_chart(fig_matrix, width="stretch", config=PLOTLY_CONFIG)
 
         # Diagnostic Alerts & Risk Telemetry
         st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
@@ -4429,14 +4445,14 @@ def _render_portfolio_audit_workspace(
     elif audit_sub_view == "Restructure Action Plan & Rebalance Sheet":
         # Before vs After Impact Banner
         st.markdown('<p class="section-kicker">Rebalance Projections</p>', unsafe_allow_html=True)
-        st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Projected Portfolio Impact (Before vs After)</h3>', unsafe_allow_html=True)
+        st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F3F4F6">Projected Portfolio Impact (Before vs After)</h3>', unsafe_allow_html=True)
 
         score_lift = projections["score_after"] - projections["score_before"]
         b1_card = _sip_summary_card(
             "Health Score Lift",
             f"{projections['score_after']:.1f} / 100",
             f"Lift: ▲ +{score_lift:.1f} pts (Prior: {projections['score_before']:.1f})",
-            "#10B981",
+            "#D4A853",
             badge="Institutional Grade Projection",
             stagger_idx=1,
             icon_name="activity",
@@ -4446,7 +4462,7 @@ def _render_portfolio_audit_workspace(
             "Holding Count Streamlining",
             f"{projections['count_after']} Holdings",
             f"Streamlined from {projections['count_before']} positions",
-            "#22D3EE",
+            "#60A5FA",
             badge="Reduced Diworsification Drag",
             stagger_idx=2,
             icon_name="briefcase",
@@ -4466,7 +4482,7 @@ def _render_portfolio_audit_workspace(
             "Max Single Concentration",
             f"{projections['max_conc_after']:.1f}%",
             f"De-risked from {projections['max_conc_before']:.1f}% max weight",
-            "#10B981" if projections["max_conc_after"] <= 12.0 else "#F59E0B",
+            "#34D399" if projections["max_conc_after"] <= 12.0 else "#D4A853",
             badge="Aligned with Institutional Cap",
             stagger_idx=4,
             icon_name="sliders",
@@ -4482,7 +4498,7 @@ def _render_portfolio_audit_workspace(
 
         # Grouped Action Cards
         st.markdown('<p class="section-kicker">Institutional Execution Roadmap</p>', unsafe_allow_html=True)
-        st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Prioritized Restructuring Actions</h3>', unsafe_allow_html=True)
+        st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F3F4F6">Prioritized Restructuring Actions</h3>', unsafe_allow_html=True)
 
         plan_immediate = restructure_plan[restructure_plan["verdict"].isin(["SWITCH TO DIRECT", "EXIT / REPLACE"])]
         plan_rebalance = restructure_plan[restructure_plan["verdict"].isin(["TRIM", "CONSOLIDATE (TAIL)"])]
@@ -4493,10 +4509,10 @@ def _render_portfolio_audit_workspace(
         with col_act1:
             st.markdown(
                 f"""
-                <div class="glass-card" style="padding:14px;border-top:3px solid #F43F5E;min-height:220px">
+                <div class="glass-card" style="padding:14px;border-top:2px solid #FB7185;min-height:220px">
                   <div style="display:flex;align-items:center;justify-content:space-between">
-                    <span style="font-weight:700;color:#F43F5E;font-size:0.9rem">1. Immediate Fixes</span>
-                    <span class="status-pill" style="border-color:rgba(244,63,94,0.3);background:rgba(244,63,94,0.1);color:#FDA4AF">{len(plan_immediate)} Actions</span>
+                    <span style="font-weight:700;color:#FB7185;font-size:0.9rem">1. Immediate Fixes</span>
+                    <span class="status-pill" style="border-color:rgba(251,113,133,0.32);background:rgba(251,113,133,0.10);color:#FDA4AF">{len(plan_immediate)} Actions</span>
                   </div>
                   <div style="color:#9ca3af;font-size:0.75rem;margin:6px 0 10px">Exit laggards &amp; eliminate Regular Plan commissions</div>
                 """,
@@ -4506,13 +4522,13 @@ def _render_portfolio_audit_workspace(
                 for _, act in plan_immediate.iterrows():
                     st.markdown(
                         f"""
-                        <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:8px 10px;margin-bottom:8px">
-                          <div style="display:flex;justify-content:space-between;font-weight:600;font-size:0.8rem;color:#F9FAFB">
+                        <div style="background:#151922;border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:8px 10px;margin-bottom:8px">
+                          <div style="display:flex;justify-content:space-between;font-weight:600;font-size:0.8rem;color:#F3F4F6">
                             <span>{act['holding']}</span>
                             <span style="color:#FDA4AF">{act['verdict']}</span>
                           </div>
                           <div style="font-size:0.72rem;color:#9ca3af;margin-top:2px">{act['rationale']}</div>
-                          <div style="font-size:0.7rem;color:#6EE7B7;margin-top:3px">Tax Note: {act['tax_impact']}</div>
+                          <div style="font-size:0.7rem;color:#E6C378;margin-top:3px">Tax Note: {act['tax_impact']}</div>
                         </div>
                         """,
                         unsafe_allow_html=True,
@@ -4524,10 +4540,10 @@ def _render_portfolio_audit_workspace(
         with col_act2:
             st.markdown(
                 f"""
-                <div class="glass-card" style="padding:14px;border-top:3px solid #F59E0B;min-height:220px">
+                <div class="glass-card" style="padding:14px;border-top:2px solid #D4A853;min-height:220px">
                   <div style="display:flex;align-items:center;justify-content:space-between">
-                    <span style="font-weight:700;color:#F59E0B;font-size:0.9rem">2. Risk Rebalancing</span>
-                    <span class="status-pill" style="border-color:rgba(245,158,11,0.3);background:rgba(245,158,11,0.1);color:#FDE68A">{len(plan_rebalance)} Actions</span>
+                    <span style="font-weight:700;color:#D4A853;font-size:0.9rem">2. Risk Rebalancing</span>
+                    <span class="status-pill" style="border-color:rgba(212,168,83,0.32);background:rgba(212,168,83,0.10);color:#E6C378">{len(plan_rebalance)} Actions</span>
                   </div>
                   <div style="color:#9ca3af;font-size:0.75rem;margin:6px 0 10px">Trim concentration &amp; prune micro-tail clutter</div>
                 """,
@@ -4537,10 +4553,10 @@ def _render_portfolio_audit_workspace(
                 for _, act in plan_rebalance.iterrows():
                     st.markdown(
                         f"""
-                        <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:8px 10px;margin-bottom:8px">
-                          <div style="display:flex;justify-content:space-between;font-weight:600;font-size:0.8rem;color:#F9FAFB">
+                        <div style="background:#151922;border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:8px 10px;margin-bottom:8px">
+                          <div style="display:flex;justify-content:space-between;font-weight:600;font-size:0.8rem;color:#F3F4F6">
                             <span>{act['holding']}</span>
-                            <span style="color:#FDE68A">{act['verdict']}</span>
+                            <span style="color:#E6C378">{act['verdict']}</span>
                           </div>
                           <div style="font-size:0.72rem;color:#9ca3af;margin-top:2px">{act['rationale']}</div>
                           <div style="font-size:0.7rem;color:#6EE7B7;margin-top:3px">Trim Amount: {format_inr(act['action_amount'], compact=False)}</div>
@@ -4555,10 +4571,10 @@ def _render_portfolio_audit_workspace(
         with col_act3:
             st.markdown(
                 f"""
-                <div class="glass-card" style="padding:14px;border-top:3px solid #10B981;min-height:220px">
+                <div class="glass-card" style="padding:14px;border-top:2px solid #34D399;min-height:220px">
                   <div style="display:flex;align-items:center;justify-content:space-between">
-                    <span style="font-weight:700;color:#10B981;font-size:0.9rem">3. Reinvestment Targets</span>
-                    <span class="status-pill" style="border-color:rgba(16,185,129,0.3);background:rgba(16,185,129,0.1);color:#A7F3D0">{len(plan_accumulate)} Actions</span>
+                    <span style="font-weight:700;color:#34D399;font-size:0.9rem">3. Reinvestment Targets</span>
+                    <span class="status-pill" style="border-color:rgba(52,211,153,0.32);background:rgba(52,211,153,0.10);color:#6EE7B7">{len(plan_accumulate)} Actions</span>
                   </div>
                   <div style="color:#9ca3af;font-size:0.75rem;margin:6px 0 10px">Deploy trimmed capital into Core &amp; Metals Hedge</div>
                 """,
@@ -4568,13 +4584,13 @@ def _render_portfolio_audit_workspace(
                 for _, act in plan_accumulate.iterrows():
                     st.markdown(
                         f"""
-                        <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.06);border-radius:6px;padding:8px 10px;margin-bottom:8px">
-                          <div style="display:flex;justify-content:space-between;font-weight:600;font-size:0.8rem;color:#F9FAFB">
+                        <div style="background:#151922;border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:8px 10px;margin-bottom:8px">
+                          <div style="display:flex;justify-content:space-between;font-weight:600;font-size:0.8rem;color:#F3F4F6">
                             <span>{act['holding']}</span>
-                            <span style="color:#A7F3D0">{act['verdict']}</span>
+                            <span style="color:#6EE7B7">{act['verdict']}</span>
                           </div>
                           <div style="font-size:0.72rem;color:#9ca3af;margin-top:2px">{act['rationale']}</div>
-                          <div style="font-size:0.7rem;color:#6EE7B7;margin-top:3px">Reinvestment: {format_inr(act['action_amount'], compact=False)}</div>
+                          <div style="font-size:0.7rem;color:#E6C378;margin-top:3px">Reinvestment: {format_inr(act['action_amount'], compact=False)}</div>
                         </div>
                         """,
                         unsafe_allow_html=True,
@@ -4589,16 +4605,16 @@ def _render_portfolio_audit_workspace(
         tb_h1, tb_h2 = st.columns([3, 1.3])
         with tb_h1:
             st.markdown('<p class="section-kicker">Order Execution Sheet</p>', unsafe_allow_html=True)
-            st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F9FAFB">Complete Restructure Ledger &amp; Tax Impact</h3>', unsafe_allow_html=True)
+            st.markdown('<h3 style="margin-top:-6px;font-size:1.15rem;font-weight:700;color:#F3F4F6">Complete Restructure Ledger &amp; Tax Impact</h3>', unsafe_allow_html=True)
         with tb_h2:
             csv_data = restructure_plan.to_csv(index=False)
             st.download_button(
                 "Export Restructure Plan (CSV)",
                 data=csv_data,
-                file_name="QuantStar_Restructure_Plan.csv",
+                file_name="FolioVerdict_Restructure_Plan.csv",
                 mime="text/csv",
                 icon=":material/download:",
-                use_container_width=True,
+                width="stretch",
             )
 
         restructure_display = restructure_plan.copy()
@@ -4621,7 +4637,7 @@ def _render_portfolio_audit_workspace(
 
         st.dataframe(
             view_reb,
-            use_container_width=True,
+            width="stretch",
             hide_index=True,
             column_config={
                 "Current Weight (%)": st.column_config.NumberColumn("Current Weight (%)", format="%.2f%%"),
@@ -4644,19 +4660,19 @@ def _safe_float_cell(row: pd.Series, column: str, default: float = float("nan"))
 def _risk_tier_color(risk_tier: str) -> str:
     return {
         "Low Risk": "#34D399",
-        "Moderate Risk": "#38BDF8",
-        "High Risk": "#FCD34D",
-        "Extreme Risk": "#FDA4AF",
+        "Moderate Risk": "#60A5FA",
+        "High Risk": "#D4A853",
+        "Extreme Risk": "#FB7185",
     }.get(risk_tier, "#9CA3AF")
 
 
 def _cap_tier_style(cap_tier: str) -> tuple[str, str, str]:
     styles = {
-        "Large Cap": ("rgba(16, 185, 129, 0.16)", "rgba(16, 185, 129, 0.40)", "#34D399"),
-        "Mid Cap": ("rgba(56, 189, 248, 0.16)", "rgba(56, 189, 248, 0.40)", "#38BDF8"),
-        "Small Cap": ("rgba(245, 158, 11, 0.16)", "rgba(245, 158, 11, 0.40)", "#FCD34D"),
+        "Large Cap": ("rgba(212, 168, 83, 0.14)", "rgba(212, 168, 83, 0.40)", "#E6C378"),
+        "Mid Cap": ("rgba(96, 165, 250, 0.14)", "rgba(96, 165, 250, 0.40)", "#60A5FA"),
+        "Small Cap": ("rgba(52, 211, 153, 0.14)", "rgba(52, 211, 153, 0.40)", "#34D399"),
     }
-    return styles.get(cap_tier, ("rgba(148, 163, 184, 0.14)", "rgba(148, 163, 184, 0.35)", "#CBD5E1"))
+    return styles.get(cap_tier, ("rgba(156, 163, 175, 0.14)", "rgba(156, 163, 175, 0.35)", "#CBD5E1"))
 
 
 def _filter_opportunity_results(
@@ -4774,20 +4790,20 @@ def _render_opportunity_podium_card(row: pd.Series, rank: int, badge_label: str)
     rank_icon = "trophy" if rank == 1 else "medal"
 
     return f"""
-    <div class="glass-card podium-card rank-{rank} qs-card-stagger-{rank}" style="min-height:240px">
+    <div class="glass-card podium-card rank-{rank} fv-card-stagger-{rank}" style="min-height:240px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
         <span style="display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:{cap_bg};border:1px solid {cap_border};color:{cap_fg};font-size:0.66rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase">{html.escape(badge_label)}</span>
-        <span class="qs-icon-badge">{render_icon(rank_icon, size=14, color="#F59E0B")}</span>
+        <span class="fv-icon-badge">{render_icon(rank_icon, size=14, color="#D4A853")}</span>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:10px;gap:8px">
-        <span style="font-size:1.05rem;font-weight:800;color:#F9FAFB">{ticker}</span>
+        <span style="font-size:1.05rem;font-weight:800;color:#F3F4F6">{ticker}</span>
         <span class="tabular-nums" style="font-size:0.74rem;color:#9CA3AF;font-weight:600">{html.escape(mkt_cap_str)}</span>
       </div>
       <div style="color:#9CA3AF;font-size:0.74rem;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{sector}</div>
       <div class="score-line" style="margin:10px 0 4px">
-        <span class="score-value tabular-nums" style="font-size:1.6rem;color:#34D399">{match_score:.1f}</span>
+        <span class="score-value tabular-nums" style="font-size:1.6rem;color:#D4A853">{match_score:.1f}</span>
         <span class="score-max">/ 100</span>
-        <span style="margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:0.72rem;color:#D1D5DB;font-weight:600">{render_icon("crosshair", size=12, color="#22D3EE")} {pattern_name}</span>
+        <span style="margin-left:auto;display:inline-flex;align-items:center;gap:4px;font-size:0.72rem;color:#D1D5DB;font-weight:600">{render_icon("crosshair", size=12, color="#60A5FA")} {pattern_name}</span>
       </div>
       <div class="score-bar-track"><div class="score-bar-fill" style="width:{min(100.0, max(0.0, match_score)):.1f}%"></div></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;margin-top:6px">
@@ -4820,7 +4836,7 @@ def _render_stock_opportunity_finder() -> None:
     """Render cached, all-cap investment-term opportunity discovery with downside risk modeling."""
     from stock_finder import find_stock_opportunities, load_batch_ohlcv
 
-    st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+    st.markdown('<div class="fv-view-enter">', unsafe_allow_html=True)
     try:
         st.markdown(
             """
@@ -5079,7 +5095,7 @@ def _render_stock_opportunity_finder() -> None:
                         cap_bg, cap_border, cap_fg = _cap_tier_style(tier_name)
                         st.markdown(
                             f"""
-                            <div class="empty-state-card qs-card-stagger-{idx}" style="min-height:240px;margin:0;display:flex;flex-direction:column;justify-content:center;align-items:center">
+                            <div class="empty-state-card fv-card-stagger-{idx}" style="min-height:240px;margin:0;display:flex;flex-direction:column;justify-content:center;align-items:center">
                               <span style="padding:2px 10px;border-radius:999px;background:{cap_bg};border:1px solid {cap_border};color:{cap_fg};font-size:0.68rem;font-weight:800;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:10px">{html.escape(tier_name.upper())}</span>
                               <div class="empty-state-title" style="font-size:0.95rem">No {html.escape(tier_name)} matches</div>
                               <div class="empty-state-desc" style="margin-bottom:0">Loosen risk or match-score guardrails to surface picks in this tier.</div>
@@ -5164,8 +5180,8 @@ def _render_stock_opportunity_finder() -> None:
                 x1=45.0,
                 y0=65.0,
                 y1=100.0,
-                fillcolor="rgba(16, 185, 129, 0.11)",
-                line={"width": 1, "color": "rgba(16, 185, 129, 0.35)", "dash": "dot"},
+                fillcolor="rgba(212, 168, 83, 0.09)",
+                line={"width": 1, "color": "rgba(212, 168, 83, 0.38)", "dash": "dot"},
                 layer="below",
             )
             frontier_fig.add_annotation(
@@ -5173,12 +5189,12 @@ def _render_stock_opportunity_finder() -> None:
                 y=97.0,
                 text="High-Conviction, Controlled-Downside Sweet Spot",
                 showarrow=False,
-                font={"size": 10.5, "color": "#6EE7B7", "family": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif"},
+                font={"size": 10.5, "color": "#E6C378", "family": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif"},
             )
             tier_colors = {
-                "Large Cap": "#10B981",
-                "Mid Cap": "#38BDF8",
-                "Small Cap": "#F59E0B",
+                "Large Cap": "#D4A853",
+                "Mid Cap": "#60A5FA",
+                "Small Cap": "#34D399",
             }
             frontier_df = results.copy()
             if "Cap Tier" not in frontier_df.columns:
@@ -5217,8 +5233,8 @@ def _render_stock_opportunity_finder() -> None:
                         marker={
                             "size": bubble_sizes,
                             "color": tier_colors.get(tier_name, "#9CA3AF"),
-                            "opacity": 0.85,
-                            "line": {"width": 1.5, "color": "#0B0F19"},
+                            "opacity": 0.88,
+                            "line": {"width": 1.5, "color": "#090B0F"},
                         },
                         customdata=hover_texts,
                         hovertemplate="%{customdata}<extra></extra>",
@@ -5269,8 +5285,8 @@ def _render_stock_opportunity_finder() -> None:
             low=frame["Low"],
             close=frame["Close"],
             name=selected_ticker,
-            increasing_line_color="#10B981",
-            decreasing_line_color="#F43F5E",
+            increasing_line_color="#34D399",
+            decreasing_line_color="#FB7185",
         ))
 
         geometry = selected.get("overlay_geometry") or {}
@@ -5284,14 +5300,14 @@ def _render_stock_opportunity_finder() -> None:
                     y=pivot_y,
                     mode="markers",
                     name="Pivot",
-                    marker={"size": 7, "symbol": "circle-open", "color": "#F59E0B"},
+                    marker={"size": 7, "symbol": "circle-open", "color": "#D4A853"},
                 ))
 
             resistance = geometry.get("resistance_line", {}).get("price")
             support = geometry.get("support_line", {}).get("price")
             if resistance is not None:
                 resistance = float(resistance)
-                fig.add_hline(y=resistance, line_dash="dot", line_color="#22D3EE", annotation_text=f"Resistance {format_inr(resistance, compact=False)}")
+                fig.add_hline(y=resistance, line_dash="dot", line_color="#60A5FA", annotation_text=f"Resistance {format_inr(resistance, compact=False)}")
             if support is not None:
                 support = float(support)
                 fig.add_hline(y=support, line_dash="dot", line_color="#A78BFA", annotation_text=f"Support {format_inr(support, compact=False)}")
@@ -5302,9 +5318,9 @@ def _render_stock_opportunity_finder() -> None:
         stop_pct = ((stop - entry) / entry * 100.0) if entry > 0 else 0.0
         target_pct = ((target - entry) / entry * 100.0) if entry > 0 else 0.0
 
-        fig.add_hline(y=entry, line_dash="dash", line_color="#F9FAFB", annotation_text=f"Entry {format_inr(entry, compact=False)}")
-        fig.add_hline(y=stop, line_dash="dash", line_color="#F43F5E", annotation_text=f"Stop {format_inr(stop, compact=False)} ({stop_pct:+.1f}%)")
-        fig.add_hline(y=target, line_dash="dash", line_color="#10B981", annotation_text=f"Target {format_inr(target, compact=False)} ({target_pct:+.1f}%)")
+        fig.add_hline(y=entry, line_dash="dash", line_color="#F3F4F6", annotation_text=f"Entry {format_inr(entry, compact=False)}")
+        fig.add_hline(y=stop, line_dash="dash", line_color="#FB7185", annotation_text=f"Stop {format_inr(stop, compact=False)} ({stop_pct:+.1f}%)")
+        fig.add_hline(y=target, line_dash="dash", line_color="#34D399", annotation_text=f"Target {format_inr(target, compact=False)} ({target_pct:+.1f}%)")
 
         cap_label = str(selected.get("Cap Tier") or "NSE Equity")
         fig.update_layout(
@@ -5333,7 +5349,7 @@ def _render_stock_opportunity_finder() -> None:
         max_pos_pct = _safe_float_cell(selected, "Max Alloc (%)", 0.0)
         liq_caution = bool(selected.get("Liquidity Caution", turnover_cr < 10.0))
         liq_badge = (
-            '<span style="margin-left:6px;padding:1px 6px;border-radius:999px;background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.45);color:#FCD34D;font-size:0.64rem;font-weight:700">LIQUIDITY CAUTION</span>'
+            '<span style="margin-left:6px;padding:1px 6px;border-radius:999px;background:rgba(212,168,83,0.16);border:1px solid rgba(212,168,83,0.45);color:#E6C378;font-size:0.64rem;font-weight:700">LIQUIDITY CAUTION</span>'
             if liq_caution and turnover_cr > 0
             else ""
         )
@@ -5343,8 +5359,8 @@ def _render_stock_opportunity_finder() -> None:
             <div class="glass-card" style="min-height:auto;margin-top:8px;margin-bottom:14px">
               <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:12px">
                 <div style="display:inline-flex;align-items:center;gap:8px">
-                  <span class="qs-icon-badge rose">{render_icon("shield_alert", size=15, color=d_risk_color)}</span>
-                  <span style="font-size:0.86rem;font-weight:700;color:#F9FAFB">Downside Risk X-Ray · {html.escape(selected_ticker)}</span>
+                  <span class="fv-icon-badge rose">{render_icon("shield_alert", size=15, color=d_risk_color)}</span>
+                  <span style="font-size:0.86rem;font-weight:700;color:#F3F4F6">Downside Risk X-Ray · {html.escape(selected_ticker)}</span>
                 </div>
                 <span class="tabular-nums" style="font-size:0.78rem;font-weight:700;color:{d_risk_color}">{html.escape(d_risk_tier)} · Score {d_risk_score:.1f} / 100</span>
               </div>
@@ -5359,7 +5375,7 @@ def _render_stock_opportunity_finder() -> None:
                 </div>
                 <div>
                   <span class="mini-label">95% Mo. VaR / CVaR</span>
-                  <span class="mini-value tabular-nums" style="color:#FCD34D">-{var_95:.1f}% / -{cvar_95:.1f}%</span>
+                  <span class="mini-value tabular-nums" style="color:#E6C378">-{var_95:.1f}% / -{cvar_95:.1f}%</span>
                 </div>
                 <div>
                   <span class="mini-label">Sortino Ratio</span>
@@ -5371,7 +5387,7 @@ def _render_stock_opportunity_finder() -> None:
                 </div>
                 <div>
                   <span class="mini-label">Suggested Max Pos ({html.escape(cap_label)})</span>
-                  <span class="mini-value tabular-nums" style="color:#38BDF8">{max_pos_pct:.2f}%</span>
+                  <span class="mini-value tabular-nums" style="color:#60A5FA">{max_pos_pct:.2f}%</span>
                 </div>
               </div>
             </div>
@@ -5478,21 +5494,23 @@ def _dashboard_fragment() -> None:
             st.rerun()
 
     # 1. Unified Sticky Top Header Bar (Brand on left, All 7 Workspaces in center, Compact utilities on right)
-    with st.container(key="qs_top_header"):
+    with st.container(key="fv_top_header"):
         col_brand, col_nav, col_actions = st.columns([1.6, 7.5, 0.9], vertical_alignment="center", gap="small", wrap=False)
 
         with col_brand:
-            brand_svg = render_icon("brand_logo", size=15, color="#10B981")
+            brand_svg = render_icon("brand_logo", size=15, color="#D4A853")
             st.markdown(
                 (
-                    '<div style="display:inline-flex;align-items:center;gap:7px;height:34px;line-height:1;margin:0;padding:0;white-space:nowrap;">'
-                    '<span style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);flex-shrink:0;">'
+                    '<div style="display:inline-flex;align-items:center;gap:8px;height:34px;line-height:1;margin:0;padding:0;white-space:nowrap;">'
+                    '<span style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:7px;'
+                    'background:linear-gradient(135deg,rgba(212,168,83,0.18),rgba(17,20,27,0.95));'
+                    'border:1px solid rgba(212,168,83,0.40);flex-shrink:0;">'
                     f'{brand_svg}'
                     '</span>'
-                    '<span class="qs-brand-text" style="font-size:14px;font-weight:800;letter-spacing:0.05em;color:#F9FAFB;line-height:1;display:inline-flex;align-items:center;">'
-                    'QUANTSTAR'
+                    '<span class="fv-brand-text" translate="no" style="font-size:13.5px;font-weight:800;letter-spacing:0.08em;color:#F3F4F6;line-height:1;display:inline-flex;align-items:center;">'
+                    'FOLIOVERDICT'
                     '</span>'
-                    '<span class="qs-live-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#10B981;flex-shrink:0;" title="AMFI &amp; NSE Live Feeds Connected"></span>'
+                    '<span class="fv-live-dot" style="display:inline-block;width:6px;height:6px;border-radius:50%;background:#34D399;flex-shrink:0;" title="AMFI &amp; NSE Live Feeds Connected"></span>'
                     '</div>'
                 ),
                 unsafe_allow_html=True,
@@ -5521,7 +5539,7 @@ def _dashboard_fragment() -> None:
                 horizontal_alignment="right",
                 vertical_alignment="center",
                 gap="small",
-                key="qs_header_actions",
+                key="fv_header_actions",
             ):
                 popover_placeholder = st.empty()
                 if st.button("", icon=":material/refresh:", key="quick_refresh_data", help="Refresh Live AMFI & NSE Feeds", width="content"):
@@ -5579,7 +5597,7 @@ def _dashboard_fragment() -> None:
             st.warning(warning)
 
         # Lazy conditional rendering (Zero DOM bloat with smooth 60fps view-entrance animation)
-        st.markdown('<div class="qs-view-enter">', unsafe_allow_html=True)
+        st.markdown('<div class="fv-view-enter">', unsafe_allow_html=True)
         if active_workspace == NAV_WORKSPACES[0]:
             _render_mf_ratings_workspace(rated, histories, _current_weights(), peer_pool)
         elif active_workspace == NAV_WORKSPACES[1]:

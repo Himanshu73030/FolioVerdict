@@ -1,4 +1,4 @@
-# QuantStar
+# FolioVerdict
 
 Institutional Indian Mutual Fund Ratings, Multi-Horizon Stock Screener, Metals Macro Analytics, and Multi-Broker Portfolio Auditor built with Python and Streamlit.
 
@@ -18,7 +18,7 @@ Institutional Indian Mutual Fund Ratings, Multi-Horizon Stock Screener, Metals M
 
 ```bash
 git clone <repository-url>
-cd QuantStar
+cd FolioVerdict
 python3 -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -49,7 +49,7 @@ Streamlit will launch the app at **`http://localhost:8501`**.
 
 ## Workspaces Overview
 
-QuantStar uses a single sticky top navigation bar (`app.py`) with 7 lazily loaded workspaces:
+FolioVerdict uses a single sticky top navigation bar (`app.py`) with 7 lazily loaded workspaces:
 
 1. **Ratings**: Peer-relative Indian mutual fund scoring across `3Y Rolling Return`, `Sharpe`, `Sortino`, `Drawdown Protection`, and `Low Expense Ratio`, with `Conservative` / `Balanced` / `Aggressive` / `Custom` sidebar weights and 1-page institutional PDF tear-sheet export (`pdf_generator.py`).
 2. **Simulate**: Historical SIP Step-Up compounding projector, FIFO post-tax redemption calculator, and rating backtester (`simulators.py`).
@@ -75,14 +75,14 @@ Test modules in `tests/`:
 - `tests/test_portfolio_auditor.py` — Dynamic broker header detection, asset classification, parallel rating, tax notes, and before/after restructuring projections.
 - `tests/test_metals_engine.py` — Commodity data bundle, Gold-to-Silver ratio, diversification metrics, and Metals UI interactions.
 - `tests/test_stock_engine.py` — Ticker normalization, multi-horizon ratings, and batch watchlist evaluation.
-- `tests/test_quantstar_full.py` & `tests/test_advanced_quant_metrics.py` — Core factor ratings, Jensen alpha/beta, rolling beat rates, capture ratios, ulcer index, simulators, regulatory analytics, and PDF export.
+- `tests/test_folioverdict_full.py` & `tests/test_advanced_quant_metrics.py` — Core factor ratings, Jensen alpha/beta, rolling beat rates, capture ratios, ulcer index, simulators, regulatory analytics, and PDF export.
 
 ---
 
 ## Project Structure
 
 ```text
-QuantStar/
+FolioVerdict/
 ├── app.py                      # Main Streamlit application & UI workspaces
 ├── data_fetcher.py             # Cached MFAPI NAV fetching & offline fallbacks
 ├── quant_engine.py             # Risk-adjusted MF metrics & peer-relative rating engine

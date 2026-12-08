@@ -1,4 +1,4 @@
-"""UI and Integration tests for the 2-Tier Segmented Navigation in QuantStar."""
+"""UI and Integration tests for the 2-Tier Segmented Navigation in FolioVerdict."""
 
 from pathlib import Path
 import pandas as pd
@@ -29,7 +29,7 @@ EXPECTED_OPTION_LABELS = [
 
 
 def test_app_loads_workspace_navigation_without_exception():
-    """Verify QuantStar initializes cleanly with Unified Sticky Segmented Navigation."""
+    """Verify FolioVerdict initializes cleanly with Unified Sticky Segmented Navigation."""
     at = AppTest.from_file(APP_PATH, default_timeout=45)
     at.run()
 
@@ -548,6 +548,48 @@ def test_opportunity_finder_all_cap_cards_frontier_and_dynamic_risk_filter(monke
     filtered_lb = at.dataframe[0].value
     assert "DATAPATTNS.NS" not in set(filtered_lb["Ticker"])
     assert set(filtered_lb["Ticker"]) == {"RELIANCE.NS", "PERSISTENT.NS"}
+
+
+def test_folioverdict_obsidian_gold_identity_and_guardrails():
+    """Verify Obsidian & Gold theme config, Plotly styling, icons, PDF palette, and zero-CDN/layout guardrails."""
+    import re
+    import tomllib
+    import plotly.graph_objects as go
+    from app import apply_modern_plotly_theme
+    from icons import render_icon, render_star_svgs
+    import pdf_generator
+
+    root = Path(__file__).parent.parent
+    config = tomllib.loads((root / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
+    theme = config["theme"]
+    assert theme["base"] == "dark"
+    assert theme["primaryColor"] == "#D4A853"
+    assert theme["backgroundColor"] == "#090B0F"
+    assert theme["secondaryBackgroundColor"] == "#11141B"
+    assert theme["textColor"] == "#F3F4F6"
+    assert theme["font"] == "sans serif"
+    assert config["client"]["toolbarMode"] == "minimal"
+
+    app_source = (root / "app.py").read_text(encoding="utf-8")
+    assert "FOLIOVERDICT" in app_source
+    assert "width: 305px !important;" in app_source
+    assert ".st-key-fv_top_header" in app_source
+    assert "@import" not in app_source
+    assert "fonts.googleapis" not in app_source
+    assert not re.search(r"[\U0001F300-\U0001FAFF]", app_source)
+
+    brand_svg = render_icon("brand_logo", size=15, color="#D4A853")
+    assert "<svg" in brand_svg and "#D4A853" in brand_svg
+    stars_svg = render_star_svgs(5)
+    assert "#D4A853" in stars_svg
+
+    fig = apply_modern_plotly_theme(go.Figure(go.Scatter(x=[1, 2], y=[10, 20], name="Series")))
+    assert list(fig.layout.colorway)[0] == "#D4A853"
+    assert fig.layout.plot_bgcolor == "rgba(17,20,27,0.55)"
+    assert fig.layout.hoverlabel.bgcolor == "#151922"
+
+    assert pdf_generator.OBSIDIAN == (9, 11, 15)
+    assert pdf_generator.GOLD == (212, 168, 83)
 
 
 

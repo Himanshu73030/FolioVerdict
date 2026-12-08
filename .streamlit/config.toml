@@ -1,10 +1,36 @@
 [theme]
 base = "dark"
-primaryColor = "#10B981"
-backgroundColor = "#0B0F19"
-secondaryBackgroundColor = "#111827"
-textColor = "#F9FAFB"
+primaryColor = "#D4A853"
+backgroundColor = "#090B0F"
+secondaryBackgroundColor = "#11141B"
+textColor = "#F3F4F6"
 font = "sans serif"
+borderColor = "#222834"
+dataframeBorderColor = "#222834"
+dataframeHeaderBackgroundColor = "#141821"
+dataframeHeaderTextColor = "#CBD5E1"
+linkColor = "#D4A853"
+linkUnderline = false
+baseRadius = "0.625rem"
+buttonRadius = "0.5rem"
+showWidgetBorder = true
+showSidebarBorder = true
+redColor = "#FB7185"
+orangeColor = "#F59E0B"
+yellowColor = "#D4A853"
+greenColor = "#34D399"
+blueColor = "#60A5FA"
+violetColor = "#A78BFA"
+grayColor = "#6B7280"
+chartCategoricalColors = ["#D4A853", "#60A5FA", "#34D399", "#FB7185", "#A78BFA", "#E5E7EB"]
+
+[theme.sidebar]
+backgroundColor = "#0C0F15"
+secondaryBackgroundColor = "#141822"
+textColor = "#F3F4F6"
+borderColor = "#1E2430"
+primaryColor = "#D4A853"
+linkColor = "#D4A853"
 
 [server]
 enableWebsocketCompression = true

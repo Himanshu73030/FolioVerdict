@@ -1,4 +1,4 @@
-"""Institutional Vector Icon System for QuantStar.
+"""Institutional Vector Icon System for FolioVerdict.
 
 Provides lightweight, crisp, inline Lucide-style SVGs with zero external CDN dependencies.
 Guarantees fast initial rendering, perfect baseline alignment, and high data-ink clarity.
@@ -38,11 +38,10 @@ SVG_PATHS: dict[str, str] = {
         '<path d="M2 22h20" />'
         '<path d="M9 6h2M13 6h2M9 10h2M13 10h2M9 14h2M13 14h2M9 18h2M13 18h2" />'
     ),
-    # Brand logo: minimal faceted diamond / quantum spark
+    # Brand logo: FolioVerdict geometric hexagonal folio seal & verdict mark
     "brand_logo": (
-        '<path d="M12 2L2 12l10 10 10-10L12 2z" />'
-        '<path d="M12 2v20" />'
-        '<path d="M2 12h20" />'
+        '<polygon points="12 2 21 7 21 17 12 22 3 17 3 7" />'
+        '<path d="M8.5 12.2l2.4 2.4 4.8-5.2" />'
     ),
     # Trophy for #1 Gold podium & winners
     "trophy": (
@@ -238,7 +237,7 @@ def render_icon(
 ) -> str:
     """Render a clean, inline Lucide-style vector SVG with optical baseline alignment."""
     inner_path = SVG_PATHS.get(name, SVG_PATHS["sparkles"])
-    class_str = f"qs-icon {extra_class}".strip()
+    class_str = f"fv-icon qs-icon {extra_class}".strip()
     return (
         f'<span class="{class_str}" style="display:inline-flex;align-items:center;vertical-align:middle;line-height:1;color:{html.escape(color)}">'
         f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="{html.escape(color)}" '
@@ -253,8 +252,8 @@ def render_star_svgs(
     rating: int | float,
     max_stars: int = 5,
     size: int = 14,
-    active_color: str = "#F59E0B",
-    empty_color: str = "#334155",
+    active_color: str = "#D4A853",
+    empty_color: str = "#2A3242",
 ) -> str:
     """Render crisp institutional vector star ratings with filled gold and muted empty stars."""
     try:
@@ -282,4 +281,4 @@ def render_star_svgs(
         )
 
     stars_html = "".join(star_elements)
-    return f'<span class="qs-star-group" style="display:inline-flex;align-items:center;gap:2px;vertical-align:middle;">{stars_html}</span>'
+    return f'<span class="fv-star-group qs-star-group" style="display:inline-flex;align-items:center;gap:2px;vertical-align:middle;">{stars_html}</span>'
