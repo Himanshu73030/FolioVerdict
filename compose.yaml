@@ -1,0 +1,21 @@
+services:
+  folioverdict:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: folioverdict:latest
+    container_name: folioverdict
+    restart: unless-stopped
+    # Bind to localhost so traffic enters through Caddy/Nginx (HTTPS).
+    # For quick local/LAN testing without a reverse proxy, change to "8501:8501".
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      STREAMLIT_SERVER_PORT: "8501"
+      STREAMLIT_SERVER_MAX_UPLOAD_SIZE: "20"
+    mem_limit: 4g
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

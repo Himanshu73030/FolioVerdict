@@ -1,0 +1,30 @@
+# Exclude all dotfiles and dot-directories (.git, .venv, .env, IDE & agent folders)
+.*
+
+# Re-include only the public Streamlit config (keep .streamlit/secrets.toml excluded)
+!.streamlit
+.streamlit/*
+!.streamlit/config.toml
+
+# Python caches and build artifacts
+__pycache__/
+*.py[codz]
+*$py.class
+*.so
+*.egg-info/
+build/
+dist/
+
+# Non-runtime project directories and files
+tests/
+docs/
+skills/
+data/
+*.md
+*.log
+skills-lock.json
+Dockerfile*
+.dockerignore
+compose.yaml
+docker-compose*.yml
+Caddyfile
